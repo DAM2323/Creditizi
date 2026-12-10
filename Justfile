@@ -33,6 +33,12 @@ test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
+# --- Frontend (Vite + MeshJS) ---
+# Serve the web app on preprod. Dedicated command, not part of build/test/clean; needs a provider key and the Settings reference in the environment (see frontend/.env.example).
+frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · serving · Vite{{NORMAL}}'
+    @just -f frontend/Justfile dev
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
@@ -47,5 +53,6 @@ clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
     just -f devnet/Justfile clean
+    just -f frontend/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'

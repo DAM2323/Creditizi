@@ -1,0 +1,31 @@
+# Frontend component (Vite + React + MeshJS) — Creditizi supplier and merchant views
+# Part of creditizi
+#
+# The builders come from ../off-chain/src through a path alias, so contract or
+# builder changes show up without a separate off-chain build. The blueprint is
+# bundled from ../blueprint/plutus.json (run the on-chain build first).
+# Configuration comes from the environment only: see .env.example.
+
+# Install dependencies only when needed.
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Refresh the bundled blueprint the builders read (null placeholder if absent).
+_blueprint:
+    @npm run --silent bundle-blueprint
+
+# Serve the app against preprod (reads VITE_* keys from the environment or .env.local).
+dev: _install _blueprint
+    @if [ -z "${VITE_BLOCKFROST_PROJECT_ID:-}${BLOCKFROST_PROJECT_ID:-}${VITE_KOIOS_API_KEY:-}${KOIOS_API_KEY:-}" ] && [ ! -f .env.local ]; then echo 'Note: no provider key in the environment. Export VITE_BLOCKFROST_PROJECT_ID or VITE_KOIOS_API_KEY (see frontend/.env.example).'; fi
+    npx vite
+
+# Type-check and produce a production bundle in dist/.
+build: _install
+    @npm run --silent build
+
+# Unit tests for the pure helpers (offline).
+test: _install _blueprint
+    @npm run --silent test
+
+clean:
+    @rm -rf node_modules dist
