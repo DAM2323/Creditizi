@@ -9,3 +9,5 @@
 // bundle.
 export * from "./contract.js";
 export * from "./settings.js";
+export * from "./creditSettings.js";
+export * from "./creditLine.js";
