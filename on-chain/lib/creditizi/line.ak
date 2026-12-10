@@ -86,6 +86,9 @@ pub fn validate_spend(
   let settled = d.released == 0 || d.repaid == d.tranche_amount
   // Everything the line holds except its token, paid out when the line ends.
   let residual = assets.add(own_output.value, own_hash, d.line_id, -1)
+  // The supplier deposit as a value, and the residual without it.
+  let deposit = assets.from_lovelace(d.deposit)
+  let after_deposit = assets.add(residual, assets.ada_policy_id, "", -d.deposit)
 
   when redeemer is {
     Accept -> {
@@ -166,14 +169,24 @@ pub fn validate_spend(
       }
     }
 
-    // The merchant alone may close any settled line, whatever `released` is,
-    // and Settings is not read. An outstanding balance always blocks Close,
-    // even with the supplier co-signing: Repay or Claim cover that case.
+    // The merchant alone may close any accepted, settled line, whatever
+    // `released` is, and Settings is not read. An outstanding balance always
+    // blocks Close, even with the supplier co-signing: Repay or Claim cover
+    // that case. Before Accept a line can only end through Cancel.
+    // Supplier: the deposit. Merchant: the rest (collateral and top-ups).
     Close -> and {
         signed_by(tx, d.merchant),
+        d.collateral > 0,
         settled,
         burns_line,
-        receives(tx, d, d.merchant_address, residual),
+        pays_both(
+          tx,
+          d,
+          d.supplier_address,
+          deposit,
+          d.merchant_address,
+          after_deposit,
+        ),
       }
 
     Claim -> {
@@ -192,14 +205,15 @@ pub fn validate_spend(
         d.released > 0,
         d.repaid < due,
         burns_line,
-        // Supplier: `seized` of the line asset. Merchant: the rest.
+        // Supplier: `seized` of the line asset plus the deposit.
+        // Merchant: the rest.
         pays_both(
           tx,
           d,
           d.supplier_address,
-          asset_value(d, seized),
+          assets.merge(asset_value(d, seized), deposit),
           d.merchant_address,
-          assets.add(residual, d.asset_policy, d.asset_name, -seized),
+          assets.add(after_deposit, d.asset_policy, d.asset_name, -seized),
         ),
       }
     }
@@ -255,6 +269,9 @@ fn validate_open(
     d.released == 0,
     d.tranche_start == 0,
     d.repaid == 0,
+    // The deposit is exactly the lovelace the supplier locks at Open.
+    d.deposit >= 0,
+    d.deposit == assets.lovelace_of(line_output.value),
     signed_by(tx, d.supplier),
   }
 }

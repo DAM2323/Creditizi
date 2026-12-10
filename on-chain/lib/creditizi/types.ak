@@ -55,6 +55,9 @@ pub type LineDatum {
   tranche_start: Int,
   /// Repaid on the current tranche (0..=A).
   repaid: Int,
+  /// Lovelace locked by the supplier at Open (the line min ada). Immutable;
+  /// returned to the supplier on Close and Claim.
+  deposit: Int,
 }
 
 /// Mint redeemer for the line token.
