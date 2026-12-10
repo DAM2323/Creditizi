@@ -123,7 +123,7 @@ export async function loadConfig(env: Record<string, string | undefined>): Promi
   const fromEnv = rawFromViteEnv(env);
   let fromJson: RawConfig = {};
   try {
-    const res = await fetch("/creditizi.config.json", { headers: { accept: "application/json" } });
+    const res = await fetch(`${import.meta.env.BASE_URL}creditizi.config.json`, { headers: { accept: "application/json" } });
     const type = res.headers.get("content-type") ?? "";
     if (res.ok && type.includes("json")) fromJson = rawFromJson(await res.json());
   } catch {

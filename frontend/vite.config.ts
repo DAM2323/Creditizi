@@ -18,6 +18,9 @@ export default defineConfig(({ mode }) => {
     JSON.stringify(value),
   ];
   return {
+    // Relative asset paths, so a build works from any folder or sub-path
+    // (a static host, GitHub Pages, or a local static server).
+    base: "./",
     // Mesh pulls in a few Node built-ins (crypto, buffer) that browsers lack.
     plugins: [react(), nodePolyfills({ include: ["crypto", "buffer", "stream", "events", "util", "process"], globals: { Buffer: true, process: true, global: true } })],
     // Builders come from the off-chain package sources, so a contract or
