@@ -49,9 +49,17 @@ jobs:
           VITE_CARDANO_NETWORK: preprod
           VITE_KOIOS_PUBLIC: "true"
           # Public preprod Settings reference (policy id and token name).
-          VITE_SETTINGS_POLICY_ID: 7aa279694b7523c327121cb1fdba58ede128321ee002d527faf047a2
-          VITE_SETTINGS_TOKEN_NAME: 73657474696e6773
+          VITE_SETTINGS_POLICY_ID: "7aa279694b7523c327121cb1fdba58ede128321ee002d527faf047a2"
+          VITE_SETTINGS_TOKEN_NAME: "73657474696e6773"
         run: npm --prefix frontend run build
+
+      - name: Check the bundled Settings reference
+        run: |
+          grep -q "$POLICY" frontend/dist/assets/index-*.js
+          grep -q "\"$TOKEN_NAME\"" frontend/dist/assets/index-*.js
+        env:
+          POLICY: "7aa279694b7523c327121cb1fdba58ede128321ee002d527faf047a2"
+          TOKEN_NAME: "73657474696e6773"
 
       - uses: actions/configure-pages@v5
 
