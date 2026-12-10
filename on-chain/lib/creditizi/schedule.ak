@@ -1,0 +1,87 @@
+//// Pure arithmetic of a credit line: collateral, fee split and the minimum
+//// repayment schedule (a linear vesting curve sampled at checkpoints).
+
+use contracts_library/vesting/linear
+
+/// Basis points denominator.
+pub const bps_base = 10000
+
+/// Hard collateral floor (40%), enforced whatever Settings say.
+pub const collateral_floor_bps = 4000
+
+/// Required collateral: ceil(amount * collateral_bps / 10000).
+pub fn required_collateral(amount: Int, collateral_bps: Int) -> Int {
+  ( amount * collateral_bps + bps_base - 1 ) / bps_base
+}
+
+/// Protocol fee on a repayment: floor(amount * fee_bps / 10000).
+pub fn fee_of(amount: Int, fee_bps: Int) -> Int {
+  amount * fee_bps / bps_base
+}
+
+/// Supplier share of a repayment, the remainder after the fee.
+pub fn supplier_share(amount: Int, fee_bps: Int) -> Int {
+  amount - fee_of(amount, fee_bps)
+}
+
+/// Last checkpoint reached at `now`, for a tranche started at `start`.
+/// Requires `term_ms >= installments > 0`.
+pub fn checkpoint(start: Int, term_ms: Int, installments: Int, now: Int) -> Int {
+  if now <= start {
+    start
+  } else {
+    let period = term_ms / installments
+    start + ( now - start ) / period * period
+  }
+}
+
+/// Minimum cumulative repayment due at `now` on a tranche of `amount`,
+/// released at `start` and fully due at `start + term_ms`.
+pub fn required_repaid(
+  amount: Int,
+  start: Int,
+  term_ms: Int,
+  installments: Int,
+  now: Int,
+) -> Int {
+  linear.vested_quantity(
+    amount,
+    start,
+    start + term_ms,
+    checkpoint(start, term_ms, installments, now),
+  )
+}
+
+// ---------------------------------- TESTS -----------------------------------
+
+test collateral_rounds_up() {
+  required_collateral(1000, 4000) == 400 && required_collateral(1001, 4000) == 401 && required_collateral(
+    3,
+    5000,
+  ) == 2
+}
+
+test fee_rounds_down() {
+  fee_of(999, 100) == 9 && supplier_share(999, 100) == 990
+}
+
+test schedule_flat_between_checkpoints() {
+  // A = 1200, term 1200 ms, 4 checkpoints of 300 ms.
+  required_repaid(1200, 0, 1200, 4, 299) == 0 && required_repaid(
+    1200,
+    0,
+    1200,
+    4,
+    300,
+  ) == 300 && required_repaid(1200, 0, 1200, 4, 599) == 300 && required_repaid(
+    1200,
+    0,
+    1200,
+    4,
+    1200,
+  ) == 1200 && required_repaid(1200, 0, 1200, 4, 99999) == 1200
+}
+
+test schedule_zero_before_start() {
+  required_repaid(1200, 1000, 1200, 4, 0) == 0
+}
