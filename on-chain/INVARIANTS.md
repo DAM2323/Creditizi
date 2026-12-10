@@ -21,14 +21,31 @@ Tests: `validators/credit_line.test.ak`, `lib/creditizi/schedule.test.ak`.
    input datum where only the field of the transition changes: Accept sets
    `collateral`, Release sets `released + 1`, `tranche_start = upper bound`,
    `repaid = 0`, Repay sets `repaid + amount`.
-4. **Collateral conservation.** Continuing outputs hold at least the input
+4. **Value conservation.** Continuing outputs hold at least the input
    quantity of the line asset plus the transition delta (`C` on Accept, 0
-   otherwise) and never less lovelace. On Close the merchant receives `>= collateral`;
-   on Claim the supplier receives at most `min(collateral, A - repaid)` and the
-   merchant the rest.
-5. **Repayment split.** Repay pays `floor(amount * fee_bps / 10000)` to `treasury`
-   and the remainder to `supplier_address`, both tagged with `line_id`. If both
-   addresses are equal the sum is required, so one output cannot count twice.
+   otherwise) and never less lovelace. When the line ends, its whole value
+   except the line token (the residual: collateral, min ada deposit and any
+   top-up) is paid out in outputs tagged with `line_id`, compared per asset with
+   `>=` so fees and extra min ada may come from other inputs:
+   - Close: the merchant receives the residual.
+   - Claim: the supplier receives `seized = min(collateral, A - repaid)` of the
+     line asset; the merchant receives the residual minus `seized`. If
+     `supplier_address == merchant_address` the sum (the whole residual) is
+     required at that address.
+   - Cancel: the supplier receives the residual at `supplier_address`.
+5. **Repayment split.** Repay pays `fee = ceil(amount * fee_bps / 10000)` to
+   `treasury` and `amount - fee` to `supplier_address`, both tagged with
+   `line_id`. If both addresses are equal the sum is required, so one output
+   cannot count twice. Claim is fee free.
+8. **Close rule.** The merchant alone (no supplier signature) may Close whenever
+   the current tranche is settled (`released == 0 || repaid == A`), whatever
+   `released` is, and Close never reads Settings. With any outstanding balance
+   Close fails, even if the supplier co-signs: Repay or Claim cover that case.
+   The supplier therefore cannot lock the collateral by never releasing.
+9. **Minimum repayment.** Repay requires `0 < amount <= A - repaid` and
+   `amount >= min(A - repaid, floor(A / m))`: at least one installment, or the
+   exact remaining balance when it is smaller. This bounds the number of Repay
+   transactions per tranche (no dust repayments).
 6. **Frozen fee.** `fee_bps` and `treasury` are copied from Settings at Open and
    later read only from the datum. Settings is read only by Open and Release.
 7. **Collateral floor.** `collateral_bps >= 4000` is a constant in
@@ -42,6 +59,12 @@ Tests: `validators/credit_line.test.ak`, `lib/creditizi/schedule.test.ak`.
   (full address); Open forces `stake_credential: None`.
 - Token dust: continuing and Open outputs hold only ada, the line asset and the
   line token, and no reference script.
+- Malformed party addresses: Open requires the payment credential of
+  `supplier_address` to be `VerificationKey(supplier)` and that of
+  `merchant_address` to be `VerificationKey(merchant)`. A stake credential, if
+  present, must be `Inline` with a 28-byte hash and never `Script` of the line
+  policy; `Pointer` is rejected. Payouts can therefore never land at the line
+  script or at an address the party does not control.
 - Malformed datum: Open checks key lengths (28), asset shape (ada is `""/""`,
   otherwise a 28-byte policy different from the line policy), `A > 0`,
   `1 <= N <= 24`, `term_ms > 0`, `1 <= m <= 12`, `term_ms % m == 0`,
@@ -51,7 +74,8 @@ Tests: `validators/credit_line.test.ak`, `lib/creditizi/schedule.test.ak`.
   of contracts-library sampled at checkpoints.
 - Release timestamp: validity range must be finite and at most 1 hour wide; its
   upper bound becomes `tranche_start`.
-- Pause: blocks only Open and Release; Repay, Close and Claim never read Settings.
+- Pause: blocks only Open and Release; Repay, Close, Claim and Cancel never
+  read Settings.
 - Value checks use `>=`; the builder adds min ada.
 
 ## Schedule
@@ -59,4 +83,6 @@ Tests: `validators/credit_line.test.ak`, `lib/creditizi/schedule.test.ak`.
 `period = term_ms / m`, `checkpoint = start + floor((now - start) / period) * period`,
 `required = linear.vested_quantity(A, start, start + term_ms, checkpoint)`.
 Property tests check it is monotonic in time, within `[0, A]`, `0` at start and
-`A` at and after due.
+`A` at and after due; that the fee is exactly the ceiling and `0 <= fee <= amount`,
+with `fee + supplier share == amount`; and that the minimum repayment never
+exceeds the remaining balance or one installment.

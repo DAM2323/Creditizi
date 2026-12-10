@@ -81,13 +81,13 @@ Spend: `Accept`, `Release`, `Repay { amount: Int }`, `Close`, `Claim`, `Cancel`.
 
 | Action | Signer | Preconditions | Effects |
 |---|---|---|---|
-| Open | supplier | seed spent; Settings not paused; datum well formed; `fee_bps`, `treasury` equal Settings | mint 1 line token; line output at script address (no stake cred) with token + min ada; `collateral = 0`, `released = 0` |
+| Open | supplier | seed spent; Settings not paused; datum well formed (payout addresses use the supplier and merchant keys as payment credential); `fee_bps`, `treasury` equal Settings | mint 1 line token; line output at script address (no stake cred) with token + min ada; `collateral = 0`, `released = 0` |
 | Accept | merchant | `collateral = 0` | continuing output adds exactly `C` of the asset; `collateral = C` |
-| Cancel | supplier | `collateral = 0` | burn token; line ends |
+| Cancel | supplier | `collateral = 0` | burn token; supplier gets the whole residual value at `supplier_address` |
 | Release | supplier | Settings not paused; `collateral = C`; `released < N`; current tranche settled (`released = 0` or `repaid = A`); bounded validity range | supplier pays `>= A` of the asset to `merchant_address` (output tagged with `line_id`); `released + 1`, `tranche_start = upper bound`, `repaid = 0` |
-| Repay | anyone | `released > 0`; `0 < amount <= A - repaid` | `fee = amount * fee_bps / 10000` to `treasury` and `amount - fee` to `supplier_address`, both tagged with `line_id`; `repaid + amount` |
-| Close | merchant | current tranche settled; `released = N` or supplier also signs | burn token; merchant gets `>= collateral` |
-| Claim | supplier | `released > 0`; `repaid < required(lower bound)` | burn token; `seized = min(collateral, A - repaid)` to supplier; `collateral - seized` to merchant |
+| Repay | anyone | `released > 0`; `min(A - repaid, A / m) <= amount <= A - repaid` | `fee = ceil(amount * fee_bps / 10000)` to `treasury` and `amount - fee` to `supplier_address`, both tagged with `line_id`; `repaid + amount` |
+| Close | merchant | every released tranche fully repaid (`released = 0` or `repaid = A`); no supplier signature and no Settings input needed | burn token; merchant gets the whole residual value (collateral, deposit and any top-up) |
+| Claim | supplier | `released > 0`; `repaid < required(lower bound)` | burn token; `seized = min(collateral, A - repaid)` to supplier with no protocol fee; everything else in the line UTxO to merchant |
 
 Schedule (reusing Linear Vesting):
 
@@ -99,19 +99,24 @@ required   = linear.vested_quantity(A, tranche_start, tranche_start + term_ms, c
 
 `now` is the validity range **lower bound** for Claim, so the transaction is certainly after the checkpoint. The merchant is never in default between checkpoints.
 
-Settings pause never blocks Repay, Close or Claim: users can always exit.
+There is **no grace period**: at the exact checkpoint instant the installment is already due, so the merchant must repay in an earlier block, and a Repay and a Claim submitted around a checkpoint race each other. A very short `term_ms` is accepted; the merchant agrees to the terms at Accept, and the frontend shows the schedule before Accept.
+
+Settings is read only by Open and Release. Accept, Repay, Close, Claim and Cancel never read it, so a pause, a closed Settings instance or a malformed Settings datum cannot trap funds: the merchant can always Close once every released tranche is paid, and the supplier can always Claim on default.
+
+**Design decision: Claim charges no protocol fee.** The protocol earns only on repayments; seized collateral goes to the supplier in full.
 
 ### 3.5 Trust assumption: Settings administrator
 
-Whoever controls the Settings instance is a **trusted administrator**. That party can change the fee, the treasury address and the pause switch for new lines (through the library's timelocked propose/apply flow) and can block Open and Release by pausing. It cannot touch open lines: fee and treasury are frozen per line at Open, and pause never blocks Repay, Close or Claim. Creditizi only reads Settings; the frontend has no propose/apply flow, and the administrator manages Settings with the library tooling.
+Whoever controls the Settings instance is a **trusted administrator**. That party can change the fee, the treasury address and the pause switch for new lines (through the library's timelocked propose/apply flow) and can block Open and Release by pausing (or by closing or corrupting Settings). It cannot touch open lines or trap funds: fee and treasury are frozen per line at Open, and Repay, Close, Claim and Cancel never read Settings. Creditizi only reads Settings; the frontend has no propose/apply flow, and the administrator manages Settings with the library tooling.
 
 ## 4. Invariants
 
 1. **Bounded supplier loss**: at most one tranche is outstanding at any time, and Release requires collateral `C` locked. Max loss per line = `A - C`. No field of history can raise `A`, `N` or lower `C` after Open.
 2. **Unique line**: exactly one line token per line, minted once from a spent seed, always inside the line UTxO, burned when the line ends.
 3. **Datum is immutable except** `collateral`, `released`, `tranche_start`, `repaid`, each changed only by its transition as in 3.4.
-4. **Collateral is conserved**: the line UTxO holds at least `collateral` of the asset until Close or Claim; on exit it goes only to the merchant and, on default, at most `A - repaid` to the supplier.
-5. **Repayments are split** in the same transaction: supplier and treasury outputs together cover `amount`, with the treasury share `>= floor(amount * fee_bps / 10000)`.
+4. **Collateral is conserved**: the line UTxO holds at least `collateral` of the asset until Close or Claim. On Close everything goes to the merchant; on Claim at most `A - repaid` goes to the supplier and everything else to the merchant; on Cancel (no collateral yet) everything goes to the supplier.
+5. **Repayments are split** in the same transaction: supplier and treasury outputs together cover `amount`, with the treasury share `>= ceil(amount * fee_bps / 10000)`. Each Repay is at least `min(A - repaid, A / m)`.
+8. **Merchant can always exit when paid up**: if every released tranche is fully repaid, the merchant can Close alone, without the supplier and without Settings.
 6. **Fee is frozen per line**: a later Settings change does not affect open lines.
 7. **Collateral floor**: `collateral_bps >= 4000` is enforced in the validator, whatever Settings or Layer 2 say.
 
@@ -123,21 +128,25 @@ Whoever controls the Settings instance is a **trusted administrator**. That part
 | Stake credential hijack of locked funds | Continuing output address must equal the spent input address; Open forces no stake credential. |
 | Fake or duplicated line token | One-shot policy: seed must be spent, exactly one token minted, token must land in a line output with a valid datum. Spend requires the token in the input and the continuing output. |
 | Token dust / UTxO bloat | Continuing output may hold only ada, the line asset and the line token. |
-| Malformed or unbounded datum | Every numeric field range checked at Open; no lists in the datum. |
+| Malformed or unbounded datum | Every numeric field range checked at Open; payout addresses must use the supplier and merchant keys as payment credential; no lists in the datum. |
+| Supplier holds collateral hostage by never releasing | Merchant-only Close whenever every released tranche is fully repaid. |
+| Residual value taken by the tx builder | Close and Claim send all residual value to the merchant; Cancel to the supplier. |
+| Fee avoided by tiny repayments | Fee rounds up; minimum Repay is `min(A - repaid, A / m)`. |
+| Claim delayed by spam repayments | Minimum Repay size makes each delaying Repay cost real repayment. |
 | Early collateral claim | Claim uses validity lower bound and the library vesting curve sampled at checkpoints. |
 | Release timestamp manipulation | Release requires a bounded validity range (max 1 hour) and uses the upper bound as `tranche_start`, which only favors the merchant. |
 | Signature spoofing | All authorization via `extra_signatories`. |
 | Min ada failure on exit | Validator checks `>=` on asset amounts; the builder adds ada for min-UTxO. |
 | Fee manipulation | Fee and treasury copied from the Settings reference input at Open; Settings updates are timelocked by the library. |
 | Griefing repayment by third parties | Allowed on purpose: any payment reduces the merchant's debt and pays the supplier. |
-| Protocol pause used to trap funds | Pause only blocks Open and Release. |
+| Protocol pause or broken Settings used to trap funds | Only Open and Release read Settings; Close, Claim, Repay and Cancel never do. |
 
 ## 6. Off-chain and frontend
 
 - MeshJS builders for every transition, reading `blueprint/plutus.json`.
 - Settings deployed with `@contracts-library/meshjs` (template command `settings-init`, extended for `Params`). Creditizi reads fee, treasury and pause only; there is no propose/apply flow in the frontend.
 - Frontend views: supplier (open line, release tranche, claim), merchant (accept, repay, close), customer (Layer 2). CIP-30 wallet connection. Preprod provider key (Blockfrost or Koios) from the environment.
-- Devnet e2e (Yaci): full happy path, default and claim, and attack transactions that must fail.
+- Devnet e2e (Yaci): full happy path, default and claim, merchant-only early Close, and attack transactions that must fail.
 
 ## 7. Revenue model (summary)
 
