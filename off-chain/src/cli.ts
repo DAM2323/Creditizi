@@ -13,6 +13,7 @@ import {
   waitUntil,
 } from "./node.js";
 import { launchSettings } from "./settings.js";
+import { CREDIT_COMMANDS, CREDIT_USAGE, runCreditCommand } from "./creditCli.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Settings and gift
 // card commands. It submits real transactions when the blueprint is bundled and
@@ -236,9 +237,14 @@ async function main(): Promise<void> {
       await redeem(args[0]!);
       break;
     default:
+      if ((CREDIT_COMMANDS as readonly string[]).includes(command)) {
+        await runCreditCommand(command, args);
+        break;
+      }
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem",
+          "Use: status | settings-init | pause | unpause | create | redeem\n" +
+          CREDIT_USAGE,
       );
   }
 }
