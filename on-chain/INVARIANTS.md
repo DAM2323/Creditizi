@@ -20,36 +20,44 @@ Tests: `validators/credit_line.test.ak`, `lib/creditizi/schedule.test.ak`.
 3. **Datum immutability.** The continuing datum is compared as `Data` with the
    input datum where only the field of the transition changes: Accept sets
    `collateral`, Release sets `released + 1`, `tranche_start = upper bound`,
-   `repaid = 0`, Repay sets `repaid + amount`.
-4. **Value conservation.** Continuing outputs hold at least the input
+   `repaid = 0`, Repay sets `repaid + amount`. `deposit` is never changed.
+4. **Value conservation.** Open requires the datum `deposit` to equal the
+   lovelace of the line output (`deposit >= 0`): it is the supplier's min ada
+   deposit, immutable afterwards. Continuing outputs hold at least the input
    quantity of the line asset plus the transition delta (`C` on Accept, 0
    otherwise) and never less lovelace. When the line ends, its whole value
-   except the line token (the residual: collateral, min ada deposit and any
-   top-up) is paid out in outputs tagged with `line_id`, compared per asset with
-   `>=` so fees and extra min ada may come from other inputs:
-   - Close: the merchant receives the residual.
+   except the line token (the residual: collateral, deposit and any top-up) is
+   paid out in outputs tagged with `line_id`, compared per asset with `>=` so
+   fees and extra min ada may come from other inputs:
+   - Close: the supplier receives `deposit` lovelace; the merchant receives the
+     residual minus `deposit` lovelace (collateral and top-ups).
    - Claim: the supplier receives `seized = min(collateral, A - repaid)` of the
-     line asset; the merchant receives the residual minus `seized`. If
-     `supplier_address == merchant_address` the sum (the whole residual) is
-     required at that address.
+     line asset plus `deposit` lovelace; the merchant receives the residual
+     minus both.
    - Cancel: the supplier receives the residual at `supplier_address`.
+   - On Close and Claim, if `supplier_address == merchant_address` the sum
+     (the whole residual) is required at that address, so one output cannot
+     count twice. Any lovelace added after Open (Accept, Release or
+     Repay) belongs to the merchant.
 5. **Repayment split.** Repay pays `fee = ceil(amount * fee_bps / 10000)` to
    `treasury` and `amount - fee` to `supplier_address`, both tagged with
    `line_id`. If both addresses are equal the sum is required, so one output
    cannot count twice. Claim is fee free.
-8. **Close rule.** The merchant alone (no supplier signature) may Close whenever
-   the current tranche is settled (`released == 0 || repaid == A`), whatever
-   `released` is, and Close never reads Settings. With any outstanding balance
-   Close fails, even if the supplier co-signs: Repay or Claim cover that case.
-   The supplier therefore cannot lock the collateral by never releasing.
-9. **Minimum repayment.** Repay requires `0 < amount <= A - repaid` and
-   `amount >= min(A - repaid, floor(A / m))`: at least one installment, or the
-   exact remaining balance when it is smaller. This bounds the number of Repay
-   transactions per tranche (no dust repayments).
 6. **Frozen fee.** `fee_bps` and `treasury` are copied from Settings at Open and
    later read only from the datum. Settings is read only by Open and Release.
 7. **Collateral floor.** `collateral_bps >= 4000` is a constant in
    `schedule.collateral_floor_bps`, checked at Open.
+8. **Close rule.** The merchant alone (no supplier signature) may Close an
+   accepted line (`collateral > 0`) whenever the current tranche is settled
+   (`released == 0 || repaid == A`), whatever `released` is, and Close never
+   reads Settings. With any outstanding balance
+   Close fails, even if the supplier co-signs: Repay or Claim cover that case.
+   The supplier therefore cannot lock the collateral by never releasing.
+   Before Accept a line can only end through Cancel, even with both signatures.
+9. **Minimum repayment.** Repay requires `0 < amount <= A - repaid` and
+   `amount >= min(A - repaid, floor(A / m))`: at least one installment, or the
+   exact remaining balance when it is smaller. This bounds the number of Repay
+   transactions per tranche (no dust repayments).
 
 ## Threat mitigations
 
@@ -68,8 +76,8 @@ Tests: `validators/credit_line.test.ak`, `lib/creditizi/schedule.test.ak`.
 - Malformed datum: Open checks key lengths (28), asset shape (ada is `""/""`,
   otherwise a 28-byte policy different from the line policy), `A > 0`,
   `1 <= N <= 24`, `term_ms > 0`, `1 <= m <= 12`, `term_ms % m == 0`,
-  `4000 <= collateral_bps <= 10000`, `0 <= fee_bps <= 1000`, and all state
-  fields at 0. No lists in the datum.
+  `4000 <= collateral_bps <= 10000`, `0 <= fee_bps <= 1000`, all state
+  fields at 0, and `deposit` equal to the line output lovelace. No lists in the datum.
 - Early claim: Claim uses the validity lower bound and the linear vesting curve
   of contracts-library sampled at checkpoints.
 - Release timestamp: validity range must be finite and at most 1 hour wide; its
