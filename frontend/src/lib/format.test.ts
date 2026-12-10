@@ -155,6 +155,9 @@ describe("config and errors", () => {
     expect(bf.provider).toEqual({ kind: "blockfrost", projectId: "preprodXYZ" });
     const ko = parseConfig({ koiosApiKey: "k", settingsPolicyId: policy, settingsTokenName: "00" });
     expect(ko.provider).toEqual({ kind: "koios", token: "k" });
+    const pub = parseConfig({ koiosPublic: "TRUE", settingsPolicyId: policy, settingsTokenName: "00" });
+    expect(pub.missing).toEqual([]);
+    expect(pub.provider).toEqual({ kind: "koios" });
     expect(parseConfig({ settingsPolicyId: "zz" }).settings).toBeNull();
   });
   it("describes thrown values", () => {

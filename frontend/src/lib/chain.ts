@@ -20,7 +20,8 @@ export function createProvider(config: AppConfig): CreditProvider | null {
   const p = config.provider;
   if (p === null) return null;
   if (p.kind === "blockfrost") return new BlockfrostProvider(p.projectId);
-  return new KoiosProvider(config.network, p.token);
+  // Without a token Koios serves its public, rate-limited tier.
+  return p.token ? new KoiosProvider(config.network, p.token) : new KoiosProvider(config.network);
 }
 
 /** The Settings reference: policy and token name come from config. */

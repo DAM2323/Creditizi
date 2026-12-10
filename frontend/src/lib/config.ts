@@ -6,7 +6,7 @@ export type NetworkName = "preprod" | "preview";
 
 export type ProviderChoice =
   | { kind: "blockfrost"; projectId: string }
-  | { kind: "koios"; token: string };
+  | { kind: "koios"; token?: string };
 
 export type SettingsConfig = {
   policyId: string;
@@ -29,6 +29,8 @@ export type RawConfig = {
   network?: string;
   blockfrostProjectId?: string;
   koiosApiKey?: string;
+  /** "true" selects the Koios public tier (no key). */
+  koiosPublic?: string;
   settingsPolicyId?: string;
   settingsTokenName?: string;
   settingsAddress?: string;
@@ -76,7 +78,8 @@ export function parseConfig(raw: RawConfig): AppConfig {
   let provider: ProviderChoice | null = null;
   if (bf) provider = { kind: "blockfrost", projectId: bf };
   else if (koios) provider = { kind: "koios", token: koios };
-  else missing.push("VITE_BLOCKFROST_PROJECT_ID or VITE_KOIOS_API_KEY");
+  else if (clean(raw.koiosPublic).toLowerCase() === "true") provider = { kind: "koios" };
+  else missing.push("VITE_BLOCKFROST_PROJECT_ID, VITE_KOIOS_API_KEY or VITE_KOIOS_PUBLIC=true");
 
   const policyId = clean(raw.settingsPolicyId);
   const tokenName = clean(raw.settingsTokenName);
@@ -104,6 +107,7 @@ export function rawFromViteEnv(env: Record<string, string | undefined>): RawConf
     network: env.VITE_CARDANO_NETWORK,
     blockfrostProjectId: env.VITE_BLOCKFROST_PROJECT_ID,
     koiosApiKey: env.VITE_KOIOS_API_KEY,
+    koiosPublic: env.VITE_KOIOS_PUBLIC,
     settingsPolicyId: env.VITE_SETTINGS_POLICY_ID,
     settingsTokenName: env.VITE_SETTINGS_TOKEN_NAME,
     settingsAddress: env.VITE_SETTINGS_ADDRESS,

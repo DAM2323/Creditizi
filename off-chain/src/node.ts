@@ -37,13 +37,14 @@ const demeterUrl = (network: Network, apiKey: string) =>
 //     DEMETER_API_KEY.
 //   • BLOCKFROST_PROJECT_ID set → Blockfrost's hosted API (preprod key for preprod).
 //   • KOIOS_API_KEY (or KOIOS) set → Koios on CARDANO_NETWORK.
+//   • KOIOS_PUBLIC=true → Koios public tier on CARDANO_NETWORK, no key (rate limited).
 export type ChainProvider = BlockfrostProvider | KoiosProvider | YaciProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
   | { kind: "blockfrost"; url: string }
   | { kind: "blockfrost-project"; projectId: string }
-  | { kind: "koios"; network: Network; token: string };
+  | { kind: "koios"; network: Network; token?: string };
 
 export type GiftCardEnv = {
   network: Network;
@@ -99,11 +100,13 @@ export function loadEnv(
       network: network in NETWORK_IDS ? network : "preprod",
       token: (process.env.KOIOS_API_KEY ?? process.env.KOIOS ?? "").trim(),
     };
+  } else if ((process.env.KOIOS_PUBLIC ?? "").trim().toLowerCase() === "true") {
+    provider = { kind: "koios", network: network in NETWORK_IDS ? network : "preprod" };
   } else {
     const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
     if (!apiKey) {
       missing.push(
-        "BLOCKFROST_PROJECT_ID or KOIOS_API_KEY (or DEMETER_API_KEY, or start a local devnet: INDEXER_URL)",
+        "BLOCKFROST_PROJECT_ID, KOIOS_API_KEY or KOIOS_PUBLIC=true (or DEMETER_API_KEY, or start a local devnet: INDEXER_URL)",
       );
     }
     provider = {
@@ -136,7 +139,11 @@ export function createProvider(config: ProviderConfig): ChainProvider {
       : new YaciProvider(config.url);
   }
   if (config.kind === "blockfrost-project") return new BlockfrostProvider(config.projectId);
-  if (config.kind === "koios") return new KoiosProvider(config.network === "mainnet" ? "api" : config.network, config.token);
+  if (config.kind === "koios") {
+    const net = config.network === "mainnet" ? "api" : config.network;
+    // Without a token Koios serves its public, rate-limited tier.
+    return config.token ? new KoiosProvider(net, config.token) : new KoiosProvider(net);
+  }
   // A URL (not a project id) selects Mesh's custom-endpoint mode.
   return new BlockfrostProvider(config.url);
 }

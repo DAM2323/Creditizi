@@ -16,7 +16,7 @@ _blueprint:
 
 # Serve the app against preprod (reads VITE_* keys from the environment or .env.local).
 dev: _install _blueprint
-    @if [ -z "${VITE_BLOCKFROST_PROJECT_ID:-}${BLOCKFROST_PROJECT_ID:-}${VITE_KOIOS_API_KEY:-}${KOIOS_API_KEY:-}" ] && [ ! -f .env.local ]; then echo 'Note: no provider key in the environment. Export VITE_BLOCKFROST_PROJECT_ID or VITE_KOIOS_API_KEY (see frontend/.env.example).'; fi
+    @if [ -z "${VITE_BLOCKFROST_PROJECT_ID:-}${BLOCKFROST_PROJECT_ID:-}${VITE_KOIOS_API_KEY:-}${KOIOS_API_KEY:-}${VITE_KOIOS_PUBLIC:-}" ] && [ ! -f .env.local ]; then echo 'Note: no provider key in the environment. Export VITE_BLOCKFROST_PROJECT_ID, VITE_KOIOS_API_KEY or VITE_KOIOS_PUBLIC=true (see frontend/.env.example).'; fi
     npx vite
 
 # Type-check and produce a production bundle in dist/.
