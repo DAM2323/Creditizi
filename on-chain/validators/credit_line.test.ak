@@ -2,7 +2,8 @@
 //// negative tests per precondition and per threat (docs/design.md section 5).
 
 use aiken/interval.{Interval, IntervalBound, NegativeInfinity, PositiveInfinity}
-use cardano/address.{Address, from_script, from_verification_key}
+use aiken/primitive/bytearray
+use cardano/address.{Address, Pointer, from_script, from_verification_key}
 use cardano/assets.{Assets, add, from_asset, from_lovelace, zero}
 use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
@@ -76,6 +77,10 @@ fn merchant_addr() -> Address {
 
 fn treasury_addr() -> Address {
   from_verification_key(treasury_key)
+}
+
+fn stranger_addr() -> Address {
+  from_verification_key(stranger)
 }
 
 fn line_addr() -> Address {
@@ -229,14 +234,7 @@ fn cancel_tx() -> Transaction {
   Transaction {
     ..placeholder,
     inputs: [line_input(opened(), line_value(min_ada))],
-    outputs: [
-      Output {
-        address: supplier_addr(),
-        value: from_lovelace(min_ada),
-        datum: NoDatum,
-        reference_script: None,
-      },
-    ],
+    outputs: [tagged(supplier_addr(), from_lovelace(min_ada))],
     mint: burn_one(),
     extra_signatories: [supplier],
   }
@@ -292,8 +290,9 @@ fn close_tx(from: LineDatum, signers: List<ByteArray>) -> Transaction {
   }
 }
 
-/// Claim at the first checkpoint with nothing repaid: the supplier seizes the
-/// whole collateral (min(C, A) = C).
+/// Claim transaction; `claim_all_tx` claims at the first checkpoint with
+/// nothing repaid: the supplier seizes the whole collateral (min(C, A) = C)
+/// and the merchant gets the min ada deposit back.
 fn claim_tx(from: LineDatum, lower: Int, outputs: List<Output>) -> Transaction {
   Transaction {
     ..placeholder,
@@ -309,7 +308,10 @@ fn claim_all_tx() -> Transaction {
   claim_tx(
     active(1, t0, 0),
     t0 + period_ms,
-    [tagged(supplier_addr(), from_lovelace(collateral))],
+    [
+      tagged(supplier_addr(), from_lovelace(collateral)),
+      tagged(merchant_addr(), from_lovelace(min_ada)),
+    ],
   )
 }
 
@@ -424,7 +426,7 @@ test claim_after_due_returns_surplus_to_merchant() {
     t0 + term_ms,
     [
       tagged(supplier_addr(), from_lovelace(25_000_000)),
-      tagged(merchant_addr(), from_lovelace(25_000_000)),
+      tagged(merchant_addr(), from_lovelace(25_000_000 + min_ada)),
     ],
   )
   spend(from, Claim, tx)
@@ -1113,9 +1115,10 @@ test fail_close_tranche_unpaid() fail {
   spend(from, Close, close_tx(from, [merchant]))
 }
 
-test fail_close_early_without_supplier() fail {
-  let from = active(1, t0, amount)
-  spend(from, Close, close_tx(from, [merchant]))
+test fail_close_outstanding_with_supplier_cosign() fail {
+  // An outstanding balance blocks Close even when the supplier co-signs.
+  let from = active(1, t0, amount - 1)
+  spend(from, Close, close_tx(from, [merchant, supplier]))
 }
 
 test fail_close_signed_by_supplier_only() fail {
@@ -1332,6 +1335,438 @@ test open_token_line() {
     ..opened(),
     asset_policy: usd_policy,
     asset_name: usd_name,
+  }
+  mint(Open { seed }, open_with(d))
+}
+
+// --------------------------- AUDIT FIXES: H1 / M1 -----------------------------
+
+test close_merchant_only_when_supplier_never_released() {
+  // H1: the supplier never releases; the merchant alone recovers collateral.
+  let tx = close_tx(accepted(), [merchant])
+  spend(accepted(), Close, tx) && mint(Burn, tx)
+}
+
+test close_early_merchant_only_when_settled() {
+  // H1: released < N but the current tranche is fully repaid.
+  let from = active(1, t0, amount)
+  spend(from, Close, close_tx(from, [merchant]))
+}
+
+test fail_close_outstanding_merchant_only() fail {
+  let from = active(1, t0, 0)
+  spend(from, Close, close_tx(from, [merchant]))
+}
+
+test close_merchant_only_without_settings() {
+  // M1: Close never reads Settings, even on an early close.
+  let from = active(1, t0, amount)
+  let tx = Transaction { ..close_tx(from, [merchant]), reference_inputs: [] }
+  spend(from, Close, tx)
+}
+
+test close_early_while_paused() {
+  let tx = Transaction {
+    ..close_tx(accepted(), [merchant]),
+    reference_inputs: [settings_input(True, fee_bps)],
+  }
+  spend(accepted(), Close, tx)
+}
+
+// ------------------------------ AUDIT FIXES: M2 -------------------------------
+
+test open_with_supplier_stake_key() {
+  let d = LineDatum {
+    ..opened(),
+    supplier_address: supplier_addr() |> address.with_delegation_key(stranger),
+  }
+  mint(Open { seed }, open_with(d))
+}
+
+test open_with_merchant_stake_script() {
+  let d = LineDatum {
+    ..opened(),
+    merchant_address: merchant_addr()
+      |> address.with_delegation_script(other_script),
+  }
+  mint(Open { seed }, open_with(d))
+}
+
+test fail_open_supplier_address_is_line_script() fail {
+  mint(
+    Open { seed },
+    open_with(LineDatum { ..opened(), supplier_address: line_addr() }),
+  )
+}
+
+test fail_open_merchant_address_is_line_script() fail {
+  mint(
+    Open { seed },
+    open_with(LineDatum { ..opened(), merchant_address: line_addr() }),
+  )
+}
+
+test fail_open_supplier_address_other_script() fail {
+  mint(
+    Open { seed },
+    open_with(
+      LineDatum { ..opened(), supplier_address: from_script(other_script) },
+    ),
+  )
+}
+
+test fail_open_supplier_address_27_byte_key() fail {
+  let key27 = bytearray.drop(supplier, 1)
+  mint(
+    Open { seed },
+    open_with(
+      LineDatum { ..opened(), supplier_address: from_verification_key(key27) },
+    ),
+  )
+}
+
+test fail_open_merchant_stake_27_bytes() fail {
+  let d = LineDatum {
+    ..opened(),
+    merchant_address: merchant_addr()
+      |> address.with_delegation_key(bytearray.drop(stranger, 1)),
+  }
+  mint(Open { seed }, open_with(d))
+}
+
+test fail_open_supplier_address_other_key() fail {
+  mint(
+    Open { seed },
+    open_with(
+      LineDatum {
+        ..opened(),
+        supplier_address: from_verification_key(stranger),
+      },
+    ),
+  )
+}
+
+test fail_open_merchant_address_other_key() fail {
+  mint(
+    Open { seed },
+    open_with(LineDatum { ..opened(), merchant_address: supplier_addr() }),
+  )
+}
+
+test fail_open_supplier_stake_pointer() fail {
+  let d = LineDatum {
+    ..opened(),
+    supplier_address: Address {
+      ..supplier_addr(),
+      stake_credential: Some(
+        Pointer { slot_number: 1, transaction_index: 0, certificate_index: 0 },
+      ),
+    },
+  }
+  mint(Open { seed }, open_with(d))
+}
+
+test fail_open_merchant_stake_is_line_script() fail {
+  let d = LineDatum {
+    ..opened(),
+    merchant_address: merchant_addr() |> address.with_delegation_script(script),
+  }
+  mint(Open { seed }, open_with(d))
+}
+
+// ------------------------------ AUDIT FIXES: L1 -------------------------------
+
+/// A line topped up with 5 ada above min ada and collateral.
+const top_up = 5_000_000
+
+test fail_close_omits_min_ada_deposit() fail {
+  let from = active(3, t0, amount)
+  let tx = Transaction {
+    ..close_tx(from, [merchant]),
+    outputs: [tagged(merchant_addr(), from_lovelace(collateral))],
+  }
+  spend(from, Close, tx)
+}
+
+test close_returns_top_up() {
+  let from = active(3, t0, amount)
+  let tx = Transaction {
+    ..close_tx(from, [merchant]),
+    inputs: [line_input(from, line_value(min_ada + collateral + top_up))],
+    outputs: [
+      tagged(merchant_addr(), from_lovelace(min_ada + collateral + top_up)),
+    ],
+  }
+  spend(from, Close, tx)
+}
+
+test fail_close_omits_top_up() fail {
+  let from = active(3, t0, amount)
+  let tx = Transaction {
+    ..close_tx(from, [merchant]),
+    inputs: [line_input(from, line_value(min_ada + collateral + top_up))],
+    outputs: [tagged(merchant_addr(), from_lovelace(min_ada + collateral))],
+  }
+  spend(from, Close, tx)
+}
+
+/// Token line holding `usd` collateral and min ada.
+fn usd_line(repaid: Int) -> (LineDatum, Assets) {
+  let d = LineDatum {
+    ..active(1, t0, repaid),
+    asset_policy: usd_policy,
+    asset_name: usd_name,
+  }
+  let v = from_lovelace(min_ada)
+    |> add(usd_policy, usd_name, collateral)
+    |> add(script, lid(), 1)
+  (d, v)
+}
+
+test close_token_line_returns_collateral_and_ada() {
+  let (d, v) = usd_line(amount)
+  let tx = Transaction {
+    ..close_tx(d, [merchant]),
+    inputs: [line_input(d, v)],
+    outputs: [
+      tagged(
+        merchant_addr(),
+        from_lovelace(min_ada) |> add(usd_policy, usd_name, collateral),
+      ),
+    ],
+  }
+  spend(d, Close, tx)
+}
+
+test fail_close_token_line_omits_ada() fail {
+  let (d, v) = usd_line(amount)
+  let tx = Transaction {
+    ..close_tx(d, [merchant]),
+    inputs: [line_input(d, v)],
+    outputs: [
+      tagged(
+        merchant_addr(),
+        from_lovelace(1_200_000) |> add(usd_policy, usd_name, collateral),
+      ),
+    ],
+  }
+  spend(d, Close, tx)
+}
+
+test fail_claim_omits_merchant_deposit() fail {
+  let tx = Transaction {
+    ..claim_all_tx(),
+    outputs: [tagged(supplier_addr(), from_lovelace(collateral))],
+  }
+  spend(active(1, t0, 0), Claim, tx)
+}
+
+test fail_claim_omits_top_up() fail {
+  let from = active(1, t0, 0)
+  let tx = Transaction {
+    ..claim_all_tx(),
+    inputs: [line_input(from, line_value(min_ada + collateral + top_up))],
+  }
+  spend(from, Claim, tx)
+}
+
+test claim_returns_top_up_to_merchant() {
+  let from = active(1, t0, 0)
+  let tx = Transaction {
+    ..claim_all_tx(),
+    inputs: [line_input(from, line_value(min_ada + collateral + top_up))],
+    outputs: [
+      tagged(supplier_addr(), from_lovelace(collateral)),
+      tagged(merchant_addr(), from_lovelace(min_ada + top_up)),
+    ],
+  }
+  spend(from, Claim, tx)
+}
+
+test claim_token_line_ada_to_merchant() {
+  // Supplier min ada comes from another input; the merchant gets the ada.
+  let (d, v) = usd_line(0)
+  let tx = Transaction {
+    ..claim_all_tx(),
+    inputs: [line_input(d, v), wallet_input(seed)],
+    outputs: [
+      tagged(
+        supplier_addr(),
+        from_lovelace(1_200_000) |> add(usd_policy, usd_name, collateral),
+      ),
+      tagged(merchant_addr(), from_lovelace(min_ada)),
+    ],
+  }
+  spend(d, Claim, tx)
+}
+
+test fail_claim_token_line_keeps_ada() fail {
+  let (d, v) = usd_line(0)
+  let tx = Transaction {
+    ..claim_all_tx(),
+    inputs: [line_input(d, v)],
+    outputs: [
+      tagged(
+        supplier_addr(),
+        from_lovelace(min_ada) |> add(usd_policy, usd_name, collateral),
+      ),
+    ],
+  }
+  spend(d, Claim, tx)
+}
+
+test claim_shared_address_requires_sum() {
+  let from = LineDatum { ..active(1, t0, 0), merchant_address: supplier_addr() }
+  let tx = Transaction {
+    ..claim_all_tx(),
+    inputs: [line_input(from, line_value(min_ada + collateral))],
+    outputs: [tagged(supplier_addr(), from_lovelace(min_ada + collateral))],
+  }
+  spend(from, Claim, tx)
+}
+
+test fail_claim_shared_address_counted_once() fail {
+  // One output of `seized` cannot also count as the merchant residual.
+  let from = LineDatum { ..active(1, t0, 0), merchant_address: supplier_addr() }
+  let tx = Transaction {
+    ..claim_all_tx(),
+    inputs: [line_input(from, line_value(min_ada + collateral))],
+    outputs: [tagged(supplier_addr(), from_lovelace(collateral))],
+  }
+  spend(from, Claim, tx)
+}
+
+test fail_cancel_residual_elsewhere() fail {
+  let tx = Transaction {
+    ..cancel_tx(),
+    outputs: [tagged(stranger_addr(), from_lovelace(min_ada))],
+  }
+  spend(opened(), Cancel, tx)
+}
+
+test fail_cancel_untagged_payment() fail {
+  let tx = Transaction {
+    ..cancel_tx(),
+    outputs: [
+      Output {
+        address: supplier_addr(),
+        value: from_lovelace(min_ada),
+        datum: NoDatum,
+        reference_script: None,
+      },
+    ],
+  }
+  spend(opened(), Cancel, tx)
+}
+
+test fail_cancel_omits_top_up() fail {
+  let tx = Transaction {
+    ..cancel_tx(),
+    inputs: [line_input(opened(), line_value(min_ada + top_up))],
+  }
+  spend(opened(), Cancel, tx)
+}
+
+test cancel_returns_top_up() {
+  let tx = Transaction {
+    ..cancel_tx(),
+    inputs: [line_input(opened(), line_value(min_ada + top_up))],
+    outputs: [tagged(supplier_addr(), from_lovelace(min_ada + top_up))],
+  }
+  spend(opened(), Cancel, tx)
+}
+
+// ------------------------------ AUDIT FIXES: L2 -------------------------------
+
+/// Final repayment of `rest` on the first tranche, with explicit payments.
+fn final_repay_tx(rest: Int, outputs: List<Output>) -> Transaction {
+  let from = active(1, t0, amount - rest)
+  Transaction {
+    ..placeholder,
+    inputs: [line_input(from, line_value(min_ada + collateral))],
+    outputs: [
+      line_output(active(1, t0, amount), line_value(min_ada + collateral)),
+      ..outputs
+    ],
+  }
+}
+
+test repay_small_amount_pays_fee_rounded_up() {
+  // 99 * 100 / 10000 = 0.99: the fee is 1, the supplier share 98.
+  let tx = final_repay_tx(
+    99,
+    [
+      tagged(treasury_addr(), from_lovelace(1)),
+      tagged(supplier_addr(), from_lovelace(98)),
+    ],
+  )
+  spend(active(1, t0, amount - 99), Repay { amount: 99 }, tx)
+}
+
+test fail_repay_small_amount_without_fee() fail {
+  // Under floor rounding the fee was 0 and no treasury output was needed.
+  let tx = final_repay_tx(99, [tagged(supplier_addr(), from_lovelace(99))])
+  spend(active(1, t0, amount - 99), Repay { amount: 99 }, tx)
+}
+
+// ------------------------------ AUDIT FIXES: L3 -------------------------------
+
+test fail_repay_one_unit_below_minimum() fail {
+  // Minimum is min(A - repaid, A / m) = 25 ada; 1 lovelace is rejected.
+  let tx = Transaction {
+    ..repay_tx(),
+    outputs: [
+      tagged(treasury_addr(), from_lovelace(1)),
+      tagged(supplier_addr(), from_lovelace(1)),
+      line_output(active(1, t0, 1), line_value(min_ada + collateral)),
+    ],
+  }
+  spend(active(1, t0, 0), Repay { amount: 1 }, tx)
+}
+
+test fail_repay_just_below_installment() fail {
+  let pay = amount / 4 - 1
+  let tx = Transaction {
+    ..repay_tx(),
+    outputs: [
+      tagged(treasury_addr(), from_lovelace(pay)),
+      tagged(supplier_addr(), from_lovelace(pay)),
+      line_output(active(1, t0, pay), line_value(min_ada + collateral)),
+    ],
+  }
+  spend(active(1, t0, 0), Repay { amount: pay }, tx)
+}
+
+test repay_exact_installment() {
+  let pay = amount / 4
+  let tx = Transaction {
+    ..repay_tx(),
+    outputs: [
+      tagged(treasury_addr(), from_lovelace(250_000)),
+      tagged(supplier_addr(), from_lovelace(pay - 250_000)),
+      line_output(active(1, t0, pay), line_value(min_ada + collateral)),
+    ],
+  }
+  spend(active(1, t0, 0), Repay { amount: pay }, tx)
+}
+
+test repay_final_balance_below_installment() {
+  // 10 ada left, below A / m = 25 ada: the exact balance is accepted.
+  let tx = final_repay_tx(
+    10_000_000,
+    [
+      tagged(treasury_addr(), from_lovelace(100_000)),
+      tagged(supplier_addr(), from_lovelace(9_900_000)),
+    ],
+  )
+  spend(active(1, t0, amount - 10_000_000), Repay { amount: 10_000_000 }, tx)
+}
+
+test fail_open_supplier_stake_script_27_bytes() fail {
+  let d = LineDatum {
+    ..opened(),
+    supplier_address: supplier_addr()
+      |> address.with_delegation_script(bytearray.drop(other_script, 1)),
   }
   mint(Open { seed }, open_with(d))
 }

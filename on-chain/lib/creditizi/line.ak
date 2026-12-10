@@ -9,11 +9,14 @@ use aiken/collection/list
 use aiken/crypto.{VerificationKeyHash, blake2b_256}
 use aiken/interval.{Finite, Interval, IntervalBound}
 use aiken/primitive/bytearray
-use cardano/address.{Address, Script}
-use cardano/assets.{AssetName, PolicyId}
+use cardano/address.{
+  Address, Credential, Inline, Pointer, Script, VerificationKey,
+}
+use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{InlineDatum, Output, OutputReference, Transaction}
 use creditizi/schedule.{
-  collateral_floor_bps, fee_of, required_collateral, required_repaid,
+  collateral_floor_bps, fee_of, min_repayment, required_collateral,
+  required_repaid,
 }
 use creditizi/settings.{read_params}
 use creditizi/types.{
@@ -81,6 +84,8 @@ pub fn validate_spend(
   let own_mint = dict.to_pairs(assets.tokens(tx.mint, own_hash))
   let burns_line = own_mint == [Pair(d.line_id, -1)]
   let settled = d.released == 0 || d.repaid == d.tranche_amount
+  // Everything the line holds except its token, paid out when the line ends.
+  let residual = assets.add(own_output.value, own_hash, d.line_id, -1)
 
   when redeemer is {
     Accept -> {
@@ -116,7 +121,7 @@ pub fn validate_spend(
         d.released < d.tranche_count,
         settled,
         upper - lower <= max_release_window_ms,
-        paid_to(tx, d, d.merchant_address) >= d.tranche_amount,
+        receives(tx, d, d.merchant_address, asset_value(d, d.tranche_amount)),
         continues(
           tx,
           own_output,
@@ -135,12 +140,21 @@ pub fn validate_spend(
 
     Repay { amount } -> {
       let fee = fee_of(amount, d.fee_bps)
+      let remaining = d.tranche_amount - d.repaid
       and {
         own_mint == [],
         d.released > 0,
         amount > 0,
-        amount <= d.tranche_amount - d.repaid,
-        pays_both(tx, d, d.treasury, fee, d.supplier_address, amount - fee),
+        amount <= remaining,
+        amount >= min_repayment(remaining, d.tranche_amount, d.installments),
+        pays_both(
+          tx,
+          d,
+          d.treasury,
+          asset_value(d, fee),
+          d.supplier_address,
+          asset_value(d, amount - fee),
+        ),
         continues(
           tx,
           own_output,
@@ -152,12 +166,14 @@ pub fn validate_spend(
       }
     }
 
+    // The merchant alone may close any settled line, whatever `released` is,
+    // and Settings is not read. An outstanding balance always blocks Close,
+    // even with the supplier co-signing: Repay or Claim cover that case.
     Close -> and {
         signed_by(tx, d.merchant),
         settled,
-        d.released == d.tranche_count || signed_by(tx, d.supplier),
         burns_line,
-        paid_to(tx, d, d.merchant_address) >= d.collateral,
+        receives(tx, d, d.merchant_address, residual),
       }
 
     Claim -> {
@@ -176,13 +192,14 @@ pub fn validate_spend(
         d.released > 0,
         d.repaid < due,
         burns_line,
+        // Supplier: `seized` of the line asset. Merchant: the rest.
         pays_both(
           tx,
           d,
           d.supplier_address,
-          seized,
+          asset_value(d, seized),
           d.merchant_address,
-          d.collateral - seized,
+          assets.add(residual, d.asset_policy, d.asset_name, -seized),
         ),
       }
     }
@@ -191,6 +208,7 @@ pub fn validate_spend(
         signed_by(tx, d.supplier),
         d.collateral == 0,
         burns_line,
+        receives(tx, d, d.supplier_address, residual),
       }
   }
 }
@@ -257,6 +275,8 @@ fn datum_well_formed(d: LineDatum, own_policy: PolicyId) -> Bool {
   and {
     bytearray.length(d.supplier) == 28,
     bytearray.length(d.merchant) == 28,
+    is_key_address(d.supplier_address, d.supplier, own_policy),
+    is_key_address(d.merchant_address, d.merchant, own_policy),
     ada_asset || token_asset,
     d.tranche_amount > 0,
     d.tranche_count >= 1,
@@ -270,6 +290,30 @@ fn datum_well_formed(d: LineDatum, own_policy: PolicyId) -> Bool {
     d.collateral_bps <= 10000,
     d.fee_bps >= 0,
     d.fee_bps <= max_fee_bps,
+  }
+}
+
+/// Payment part is exactly the party key. The stake part is absent or an
+/// inline 28-byte credential other than the line script; pointers are rejected.
+fn is_key_address(
+  address: Address,
+  key: VerificationKeyHash,
+  own_policy: PolicyId,
+) -> Bool {
+  and {
+    address.payment_credential == VerificationKey(key),
+    when address.stake_credential is {
+      None -> True
+      Some(Inline(credential)) -> is_foreign_credential(credential, own_policy)
+      Some(Pointer { .. }) -> False
+    },
+  }
+}
+
+fn is_foreign_credential(credential: Credential, own_policy: PolicyId) -> Bool {
+  when credential is {
+    VerificationKey(hash) -> bytearray.length(hash) == 28
+    Script(hash) -> bytearray.length(hash) == 28 && hash != own_policy
   }
 }
 
@@ -329,18 +373,36 @@ fn continues(
   }
 }
 
-/// Line asset paid to `address` in outputs tagged with inline datum `line_id`.
-fn paid_to(tx: Transaction, d: LineDatum, address: Address) -> Int {
+/// `quantity` of the line asset as a value (lovelace on an ada line).
+fn asset_value(d: LineDatum, quantity: Int) -> Assets {
+  assets.from_asset(d.asset_policy, d.asset_name, quantity)
+}
+
+/// Outputs at `address` tagged with inline datum `line_id` together hold at
+/// least `required` (each asset compared with `>=`; extra value is allowed,
+/// so fees and min ada may come from other inputs).
+fn receives(
+  tx: Transaction,
+  d: LineDatum,
+  address: Address,
+  required: Assets,
+) -> Bool {
   let tag: Data = d.line_id
-  list.foldl(
+  let paid = list.filter(
     tx.outputs,
-    0,
-    fn(output, total) {
-      if output.address == address && output.datum == InlineDatum(tag) {
-        total + assets.quantity_of(output.value, d.asset_policy, d.asset_name)
-      } else {
-        total
-      }
+    fn(output) { output.address == address && output.datum == InlineDatum(tag) },
+  )
+  list.all(
+    assets.flatten(required),
+    fn(entry) {
+      let (policy, name, quantity) = entry
+      list.foldl(
+        paid,
+        0,
+        fn(output, total) {
+          total + assets.quantity_of(output.value, policy, name)
+        },
+      ) >= quantity
     },
   )
 }
@@ -351,13 +413,13 @@ fn pays_both(
   tx: Transaction,
   d: LineDatum,
   address_a: Address,
-  amount_a: Int,
+  value_a: Assets,
   address_b: Address,
-  amount_b: Int,
+  value_b: Assets,
 ) -> Bool {
   if address_a == address_b {
-    paid_to(tx, d, address_a) >= amount_a + amount_b
+    receives(tx, d, address_a, assets.merge(value_a, value_b))
   } else {
-    paid_to(tx, d, address_a) >= amount_a && paid_to(tx, d, address_b) >= amount_b
+    receives(tx, d, address_a, value_a) && receives(tx, d, address_b, value_b)
   }
 }

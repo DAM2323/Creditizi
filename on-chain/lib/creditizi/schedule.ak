@@ -14,14 +14,26 @@ pub fn required_collateral(amount: Int, collateral_bps: Int) -> Int {
   ( amount * collateral_bps + bps_base - 1 ) / bps_base
 }
 
-/// Protocol fee on a repayment: floor(amount * fee_bps / 10000).
+/// Protocol fee on a repayment: ceil(amount * fee_bps / 10000), so small
+/// repayments cannot round the fee down to 0. Requires `amount >= 0`.
 pub fn fee_of(amount: Int, fee_bps: Int) -> Int {
-  amount * fee_bps / bps_base
+  ( amount * fee_bps + bps_base - 1 ) / bps_base
 }
 
 /// Supplier share of a repayment, the remainder after the fee.
 pub fn supplier_share(amount: Int, fee_bps: Int) -> Int {
   amount - fee_of(amount, fee_bps)
+}
+
+/// Smallest accepted repayment: one installment, floor(A / m), or the whole
+/// `remaining` balance when that is smaller (the final payment).
+pub fn min_repayment(remaining: Int, amount: Int, installments: Int) -> Int {
+  let installment = amount / installments
+  if remaining < installment {
+    remaining
+  } else {
+    installment
+  }
 }
 
 /// Last checkpoint reached at `now`, for a tranche started at `start`.
@@ -61,8 +73,24 @@ test collateral_rounds_up() {
   ) == 2
 }
 
-test fee_rounds_down() {
-  fee_of(999, 100) == 9 && supplier_share(999, 100) == 990
+test fee_rounds_up() {
+  fee_of(999, 100) == 10 && supplier_share(999, 100) == 989 && fee_of(1000, 100) == 10 && fee_of(
+    0,
+    100,
+  ) == 0 && fee_of(999, 0) == 0
+}
+
+test fee_small_amount_is_not_zero() {
+  // floor(99 * 100 / 10000) would be 0.
+  fee_of(99, 100) == 1 && fee_of(1, 1) == 1
+}
+
+test min_repayment_is_installment_or_remaining() {
+  min_repayment(100, 100, 4) == 25 && min_repayment(10, 100, 4) == 10 && min_repayment(
+    25,
+    100,
+    4,
+  ) == 25 && min_repayment(7, 10, 3) == 3
 }
 
 test schedule_flat_between_checkpoints() {

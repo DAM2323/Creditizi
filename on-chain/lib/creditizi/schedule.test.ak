@@ -2,7 +2,7 @@
 
 use creditizi/fuzzers.{and_then, int_between, map}
 use creditizi/schedule.{
-  fee_of, required_collateral, required_repaid, supplier_share,
+  fee_of, min_repayment, required_collateral, required_repaid, supplier_share,
 }
 
 /// A schedule case: (A, start, term_ms, m, t1, t2) with t1 <= t2 and
@@ -98,6 +98,36 @@ test prop_fee_bounded(case via fee_case()) {
   let (amount, bps) = case
   let fee = fee_of(amount, bps)
   fee >= 0 && fee <= amount
+}
+
+test prop_fee_is_ceiling(case via fee_case()) {
+  // fee == ceil(amount * bps / 10000): it covers the exact fee and is less
+  // than one unit above it.
+  let (amount, bps) = case
+  let fee = fee_of(amount, bps)
+  fee * 10000 >= amount * bps && ( fee - 1 ) * 10000 < amount * bps
+}
+
+fn repay_case() -> Fuzzer<(Int, Int, Int)> {
+  and_then(
+    int_between(1, 1_000_000_000_000),
+    fn(amount) {
+      and_then(
+        int_between(1, 12),
+        fn(m) {
+          map(int_between(1, amount), fn(remaining) { (amount, m, remaining) })
+        },
+      )
+    },
+  )
+}
+
+test prop_min_repayment_bounded(case via repay_case()) {
+  // Never zero, never above the balance, never above one installment, so the
+  // final payment of the exact balance is always accepted.
+  let (amount, m, remaining) = case
+  let r = min_repayment(remaining, amount, m)
+  r >= 0 && r <= remaining && r <= amount / m && ( r > 0 || amount < m )
 }
 
 test prop_collateral_at_least_ratio(case via fee_case()) {
