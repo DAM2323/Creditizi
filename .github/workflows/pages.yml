@@ -1,0 +1,70 @@
+# Build the frontend with the blueprint bundled and publish it on GitHub Pages.
+# Only public values are used: the Koios public tier (no key) and the
+# preprod Settings reference. No secret is read by this workflow.
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install aiken
+        run: |
+          curl -sSfL https://github.com/aiken-lang/aiken/releases/download/v1.1.24/aiken-x86_64-unknown-linux-musl.tar.gz | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/aiken-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the blueprint
+        working-directory: on-chain
+        run: |
+          aiken build
+          mkdir -p ../blueprint
+          cp -f plutus.json ../blueprint/plutus.json
+
+      - name: Install dependencies
+        run: |
+          npm ci --prefix off-chain --no-fund --no-audit
+          npm ci --prefix frontend --no-fund --no-audit
+
+      - name: Build the frontend
+        env:
+          VITE_CARDANO_NETWORK: preprod
+          VITE_KOIOS_PUBLIC: "true"
+          # Public preprod Settings reference (policy id and token name).
+          VITE_SETTINGS_POLICY_ID: 7aa279694b7523c327121cb1fdba58ede128321ee002d527faf047a2
+          VITE_SETTINGS_TOKEN_NAME: 73657474696e6773
+        run: npm --prefix frontend run build
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
