@@ -1,0 +1,109 @@
+//// Property tests for the repayment schedule and the fee split.
+
+use creditizi/fuzzers.{and_then, int_between, map}
+use creditizi/schedule.{
+  fee_of, required_collateral, required_repaid, supplier_share,
+}
+
+/// A schedule case: (A, start, term_ms, m, t1, t2) with t1 <= t2 and
+/// term_ms a multiple of m, as enforced at Open.
+type Case {
+  amount: Int,
+  start: Int,
+  term_ms: Int,
+  installments: Int,
+  t1: Int,
+  t2: Int,
+}
+
+fn case_fuzzer() -> Fuzzer<Case> {
+  and_then(
+    int_between(1, 1_000_000_000_000),
+    fn(amount) {
+      and_then(
+        int_between(0, 2_000_000_000_000),
+        fn(start) {
+          and_then(
+            int_between(1, 12),
+            fn(installments) {
+              and_then(
+                int_between(1, 100_000_000),
+                fn(period) {
+                  let term_ms = installments * period
+                  and_then(
+                    int_between(start - term_ms, start + 2 * term_ms),
+                    fn(t1) {
+                      map(
+                        int_between(0, 2 * term_ms),
+                        fn(dt) {
+                          Case {
+                            amount,
+                            start,
+                            term_ms,
+                            installments,
+                            t1,
+                            t2: t1 + dt,
+                          }
+                        },
+                      )
+                    },
+                  )
+                },
+              )
+            },
+          )
+        },
+      )
+    },
+  )
+}
+
+fn req(c: Case, now: Int) -> Int {
+  required_repaid(c.amount, c.start, c.term_ms, c.installments, now)
+}
+
+test prop_schedule_monotonic(c via case_fuzzer()) {
+  req(c, c.t1) <= req(c, c.t2)
+}
+
+test prop_schedule_bounded(c via case_fuzzer()) {
+  let r = req(c, c.t1)
+  r >= 0 && r <= c.amount
+}
+
+test prop_schedule_full_at_due(c via case_fuzzer()) {
+  req(c, c.start + c.term_ms) == c.amount && req(
+    c,
+    c.start + c.term_ms + c.t2 - c.t1,
+  ) == c.amount
+}
+
+test prop_schedule_zero_at_start(c via case_fuzzer()) {
+  req(c, c.start) == 0
+}
+
+fn fee_case() -> Fuzzer<(Int, Int)> {
+  and_then(
+    int_between(0, 1_000_000_000_000),
+    fn(amount) { map(int_between(0, 1000), fn(bps) { (amount, bps) }) },
+  )
+}
+
+test prop_fee_split_sums(case via fee_case()) {
+  let (amount, bps) = case
+  fee_of(amount, bps) + supplier_share(amount, bps) == amount
+}
+
+test prop_fee_bounded(case via fee_case()) {
+  let (amount, bps) = case
+  let fee = fee_of(amount, bps)
+  fee >= 0 && fee <= amount
+}
+
+test prop_collateral_at_least_ratio(case via fee_case()) {
+  // Reuse the pair as (A, extra bps above the floor).
+  let (amount, extra) = case
+  let bps = 4000 + extra * 6
+  let c = required_collateral(amount, bps)
+  c * 10000 >= amount * bps && ( c - 1 ) * 10000 < amount * bps || amount == 0
+}
