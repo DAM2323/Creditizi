@@ -82,6 +82,7 @@ function Body() {
         {(["supplier", "merchant", "customer"] as Tab[]).map((t) => (
           <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
             {t[0]!.toUpperCase() + t.slice(1)}
+            {t === "customer" && <span className="muted"> (soon)</span>}
           </button>
         ))}
       </nav>

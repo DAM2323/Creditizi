@@ -1,10 +1,10 @@
 export function CustomerView() {
   return (
     <section className="panel">
-      <h3>Customer</h3>
+      <h3>Customer: coming soon</h3>
       <p className="muted">
-        Sale receipts and cashback are part of a later layer and are not available yet. Suppliers and
-        merchants can already use the credit line views.
+        Sale receipts and customer cashback are planned for a later version. Today, suppliers and
+        merchants can use the credit line views.
       </p>
     </section>
   );
