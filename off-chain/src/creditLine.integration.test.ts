@@ -173,10 +173,15 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
       for (const ada of ["10", "10000", "10000"]) {
         for (let attempt = 0; ; attempt++) {
           try {
-            await provider.addressTopup(a, ada);
+            // A hung faucet call must not stall the whole suite.
+            await Promise.race([
+              provider.addressTopup(a, ada),
+              new Promise((_, reject) => setTimeout(() => reject(new Error("faucet timeout")), 30_000)),
+            ]);
             break;
           } catch (err) {
-            if (attempt >= 8) throw err;
+            if (attempt >= 12) throw err;
+            console.log(`faucet retry ${attempt + 1} for ${a.slice(0, 16)}: ${String(err).slice(0, 80)}`);
             await wait(3000);
           }
         }
@@ -210,7 +215,7 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
     asSupplier = make(supplier);
     asMerchant = make(merchant);
     asStranger = make(stranger);
-  }, 300_000);
+  }, 600_000);
 
   it("reads fee, treasury and pause from Settings", async () => {
     const state = await settings.read();
@@ -262,6 +267,8 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
     // All tranches released and repaid: the merchant closes alone and gets the collateral back.
     const closeTx = await send(await asMerchant.close(l));
     paid = await taggedPayments(closeTx, id);
+    expect(paid[addr.merchant]).toBe(lovelaceOf(l) - l.datum.deposit);
+    expect(paid[addr.supplier]).toBe(l.datum.deposit); // the deposit goes back to the supplier
     expect(paid[addr.merchant]).toBeGreaterThanOrEqual(C);
     await poll(() => asMerchant.getLine(id), (x) => x === undefined);
   }, 420_000);
@@ -274,15 +281,18 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
     l = await line(asMerchant, id, (x) => x.datum.repaid === A);
     expect(l.datum.released).toBeLessThan(l.datum.trancheCount);
     const closeTx = await send(await asMerchant.close(l));
-    expect((await taggedPayments(closeTx, id))[addr.merchant]).toBeGreaterThanOrEqual(
-      requiredCollateral(A, 4000n),
-    );
+    const closed = await taggedPayments(closeTx, id);
+    expect(closed[addr.merchant]).toBeGreaterThanOrEqual(requiredCollateral(A, 4000n));
+    expect(closed[addr.supplier]).toBe(l.datum.deposit);
     await poll(() => asMerchant.getLine(id), (x) => x === undefined);
   }, 300_000);
 
   it("cancel ends a line with no collateral", async () => {
     const id = await newLine(4000, 1);
     const l = await line(asSupplier, id);
+    // An unaccepted line can only end through Cancel: the merchant cannot Close it.
+    await expectRejected(() => asMerchant.close(l), "close of an unaccepted line");
+    expect(l.datum.deposit).toBe(lovelaceOf(l));
     await send(await asSupplier.cancel(l));
     await poll(() => asSupplier.getLine(id), (x) => x === undefined);
   }, 120_000);
@@ -431,9 +441,9 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
 
     // Merchant-only Close before any release still works while paused.
     const closeFresh = await send(await asMerchant.close(freshLine));
-    expect((await taggedPayments(closeFresh, fresh))[addr.merchant]).toBeGreaterThanOrEqual(
-      requiredCollateral(A, 4000n),
-    );
+    const freshPaid = await taggedPayments(closeFresh, fresh);
+    expect(freshPaid[addr.merchant]).toBeGreaterThanOrEqual(requiredCollateral(A, 4000n));
+    expect(freshPaid[addr.supplier]).toBe(freshLine.datum.deposit);
     await poll(() => asMerchant.getLine(fresh), (x) => x === undefined);
 
     // Repay still works.
@@ -452,9 +462,9 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
     const before1 = await line(asSupplier, d1);
     const claim1 = await send(await asSupplier.claim(before1));
     const paid1 = await taggedPayments(claim1, d1);
-    expect(paid1[addr.supplier]).toBe(C);
-    // The merchant gets the rest of the line UTxO: here only the base ada.
-    expect(paid1[addr.merchant]).toBe(lovelaceOf(before1) - C);
+    expect(paid1[addr.supplier]).toBe(C + before1.datum.deposit);
+    // The supplier takes the collateral and its deposit: nothing is left for the merchant.
+    expect(paid1[addr.merchant]).toBeUndefined();
 
     // d2 (80% repaid by now): after the due date, owed = A - repaid < collateral.
     const start2 = Number(d2Line.datum.trancheStart);
@@ -464,8 +474,8 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
     expect(owed).toBeLessThan(C);
     const claim2 = await send(await asSupplier.claim(current));
     const paid2 = await taggedPayments(claim2, d2);
-    expect(paid2[addr.supplier]).toBe(owed);
-    expect(paid2[addr.merchant]).toBe(lovelaceOf(current) - owed);
+    expect(paid2[addr.supplier]).toBe(owed + current.datum.deposit);
+    expect(paid2[addr.merchant]).toBe(lovelaceOf(current) - current.datum.deposit - owed);
     await poll(() => asSupplier.getLine(d2), (x) => x === undefined);
   }, 420_000);
 });

@@ -43,6 +43,7 @@ const datum: LineDatum = {
   released: 0n,
   trancheStart: 0n,
   repaid: 0n,
+  deposit: 3_000_000n,
 };
 const addresses = {
   supplierAddress: addressToData(ADDR),

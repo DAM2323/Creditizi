@@ -110,6 +110,8 @@ export type LineDatum = {
   released: bigint;
   trancheStart: bigint;
   repaid: bigint;
+  /** Lovelace the supplier locked at Open; goes back to the supplier on Close and Claim. */
+  deposit: bigint;
 };
 
 /** Plutus `Data` of the three addresses of a datum, kept byte for byte. */
@@ -312,6 +314,7 @@ export function lineDatumData(
     d.released,
     d.trancheStart,
     d.repaid,
+    d.deposit,
   ]);
 }
 
@@ -329,7 +332,7 @@ export function nextDatumData(
 ): Data {
   const json = deserializeDatum<PlutusJson>(datumCbor);
   const fields = (json.fields ?? []).map(jsonToData);
-  if (fields.length !== 18) throw new Error("Not a Creditizi line datum");
+  if (fields.length !== 19) throw new Error("Not a Creditizi line datum");
   for (const [name, value] of Object.entries(changes)) {
     fields[FIELD[name as keyof typeof FIELD]] = value;
   }
@@ -350,7 +353,7 @@ function bytesField(json: PlutusJson | undefined): string {
 export function decodeLineDatum(datumCbor: string, networkId: number): LineDatum {
   const json = deserializeDatum<PlutusJson>(datumCbor);
   const f = json.fields ?? [];
-  if (f.length !== 18) throw new Error("Not a Creditizi line datum");
+  if (f.length !== 19) throw new Error("Not a Creditizi line datum");
   const address = (value: PlutusJson | undefined) =>
     addressDataToBech32(jsonToData(value!), networkId);
   return {
@@ -372,6 +375,7 @@ export function decodeLineDatum(datumCbor: string, networkId: number): LineDatum
     released: intField(f[15]),
     trancheStart: intField(f[16]),
     repaid: intField(f[17]),
+    deposit: intField(f[18]),
   };
 }
 
@@ -603,14 +607,14 @@ export class CreditLineContract {
   }
 
   /**
-   * Everything in the line UTxO except the line token, less `take` of the line
-   * asset. On Close and Claim this is what goes to the merchant, on Cancel to
-   * the supplier.
+   * Everything in the line UTxO except the line token, less `takes` (unit and
+   * amount pairs, paid to someone else). The merchant gets this on Close and
+   * Claim (after the deposit and the seized amount), the supplier on Cancel.
    */
-  private residual(line: LineView, take = 0n): Record<string, bigint> {
+  private residual(line: LineView, takes: [string, bigint][] = []): Record<string, bigint> {
     const value = amountsOf(line.utxo);
     delete value[line.lineUnit];
-    value[line.assetUnit] = (value[line.assetUnit] ?? 0n) - take;
+    for (const [unit, q] of takes) value[unit] = (value[unit] ?? 0n) - q;
     for (const [unit, q] of Object.entries(value)) if (q <= 0n) delete value[unit];
     return value;
   }
@@ -689,13 +693,14 @@ export class CreditLineContract {
       released: 0n,
       trancheStart: 0n,
       repaid: 0n,
+      deposit: 0n,
     };
-    const data = lineDatumData(datum, {
+    const addresses = {
       supplierAddress: addressToData(supplierAddress),
       merchantAddress: addressToData(p.merchantAddress),
       // Copied from Settings byte for byte: the validator compares them as Data.
       treasury: params.treasuryData,
-    });
+    };
 
     // The line UTxO must keep enough ada for its datum as it grows (the state
     // fields get longer) and, for an ada line, for the collateral to be added.
@@ -708,16 +713,22 @@ export class CreditLineContract {
       ],
       plutusData: datumCborOf(
         lineDatumData(
-          { ...datum, collateral: p.trancheAmount, released: 24n, trancheStart: 2n ** 62n, repaid: p.trancheAmount },
           {
-            supplierAddress: addressToData(supplierAddress),
-            merchantAddress: addressToData(p.merchantAddress),
-            treasury: params.treasuryData,
+            ...datum,
+            collateral: p.trancheAmount,
+            released: 24n,
+            trancheStart: 2n ** 62n,
+            repaid: p.trancheAmount,
+            deposit: 2n ** 62n,
           },
+          addresses,
         ),
       ),
     });
     const lovelace = p.lineLovelace ?? sized + LINE_LOVELACE_MARGIN;
+    // The deposit is exactly the lovelace of the line output and never changes.
+    datum.deposit = lovelace;
+    const data = lineDatumData(datum, addresses);
 
     const built = await this.builder.build(
       [
@@ -803,7 +814,7 @@ export class CreditLineContract {
 
   /**
    * Repay (anyone): pay `amount` of the current tranche, split in the same
-   * transaction between the treasury (fee, rounded down) and the supplier.
+   * transaction between the treasury (fee, rounded up) and the supplier.
    * Zero shares are left out, as the validator then needs no output for them.
    */
   async repay(line: LineView, amount: bigint): Promise<BuiltTx> {
@@ -836,8 +847,12 @@ export class CreditLineContract {
       this.burn(line),
       ...this.signers(keyHash, options.cosigners),
     ];
-    // The merchant receives everything in the line UTxO except the burned token.
-    parts.push(this.payment(d.merchantAddress, this.residual(line), d.lineId, "collateral"));
+    // The supplier gets its deposit back; the merchant gets the rest of the
+    // line UTxO except the burned token.
+    parts.push(
+      this.payment(d.supplierAddress, { lovelace: d.deposit }, d.lineId, "deposit"),
+      this.payment(d.merchantAddress, this.residual(line, [["lovelace", d.deposit]]), d.lineId, "collateral"),
+    );
     return this.builder.build(parts, { payer: this.wallet });
   }
 
@@ -858,11 +873,19 @@ export class CreditLineContract {
       validity({ invalidBefore: unixTimeToEnclosingSlot(now, clock) }),
       ...this.signers(keyHash, options.cosigners),
     ];
-    if (seized > 0n) {
-      parts.push(this.payment(d.supplierAddress, { [line.assetUnit]: seized }, d.lineId, "seized"));
+    // The supplier gets `seized` of the line asset plus its deposit in lovelace.
+    const supplierValue: Record<string, bigint> = { lovelace: d.deposit };
+    supplierValue[line.assetUnit] = (supplierValue[line.assetUnit] ?? 0n) + seized;
+    // The merchant receives everything else in the line UTxO (nothing to pay
+    // when the supplier takes it all).
+    const rest = this.residual(line, [
+      ["lovelace", d.deposit],
+      [line.assetUnit, seized],
+    ]);
+    parts.push(this.payment(d.supplierAddress, supplierValue, d.lineId, "seized"));
+    if (Object.keys(rest).length > 0) {
+      parts.push(this.payment(d.merchantAddress, rest, d.lineId, "rest"));
     }
-    // The merchant receives everything else in the line UTxO.
-    parts.push(this.payment(d.merchantAddress, this.residual(line, seized), d.lineId, "rest"));
     return this.builder.build(parts, { payer: this.wallet });
   }
 }
