@@ -20,7 +20,7 @@ import {
 } from "./lib/chain";
 import { type AppConfig, loadConfig } from "./lib/config";
 import { describeError, explorerTxUrl } from "./lib/format";
-import { BROWSER_BLOCKFROST_KEY, probeKoios, retryDelaySeconds, usesKoiosPublic } from "./lib/reachability";
+import { BROWSER_PROVIDER_KEY, koiosTokenOf, probeKoios, retryDelaySeconds } from "./lib/reachability";
 
 /** The chain provider cannot be reached from this page; retried with backoff. */
 export type ProviderIssue = { reason: string; retryAt: number; attempt: number };
@@ -50,7 +50,7 @@ type Ctx = {
   clearError: () => void;
   providerIssue: ProviderIssue | null;
   retryProvider: () => void;
-  /** Store a Blockfrost project id in this browser only, then reload the config. */
+  /** Store a Koios token or Blockfrost project id in this browser only, then reload the config. */
   saveBrowserKey: (key: string) => void;
   forgetBrowserKey: () => void;
   hasBrowserKey: boolean;
@@ -84,7 +84,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void loadConfig(import.meta.env as Record<string, string | undefined>).then(setConfig);
     try {
-      setHasBrowserKey(Boolean(localStorage.getItem(BROWSER_BLOCKFROST_KEY)));
+      setHasBrowserKey(Boolean(localStorage.getItem(BROWSER_PROVIDER_KEY)));
     } catch {
       setHasBrowserKey(false);
     }
@@ -96,17 +96,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(t);
   }, []);
 
-  // Probe the Koios public tier from this page and retry with backoff while
-  // it is unreachable, so the app says why instead of "Settings not found".
+  // Probe Koios (public plan or token) from this page and retry with backoff
+  // while it is unreachable, so the app says why instead of "Settings not found".
   useEffect(() => {
-    if (!config || !usesKoiosPublic(config)) {
+    const token = config ? koiosTokenOf(config) : undefined;
+    if (!config || token === undefined) {
       setProviderIssue(null);
       return;
     }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const attemptProbe = async (attempt: number) => {
-      const r = await probeKoios(config.network);
+      const r = await probeKoios(config.network, token);
       if (cancelled) return;
       if (r.ok) {
         setProviderIssue(null);
@@ -231,7 +232,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     retryProvider: () => setRetryNonce((n) => n + 1),
     saveBrowserKey: (key: string) => {
       try {
-        localStorage.setItem(BROWSER_BLOCKFROST_KEY, key.trim());
+        localStorage.setItem(BROWSER_PROVIDER_KEY, key.trim());
       } catch {
         setError("This browser does not allow storing the key.");
         return;
@@ -240,7 +241,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     forgetBrowserKey: () => {
       try {
-        localStorage.removeItem(BROWSER_BLOCKFROST_KEY);
+        localStorage.removeItem(BROWSER_PROVIDER_KEY);
       } catch {
         // Nothing stored.
       }

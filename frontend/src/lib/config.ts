@@ -1,9 +1,9 @@
 // Runtime configuration. Pure: takes the raw values and returns what the app
 // needs, plus a list of what is missing so the UI can explain it. Nothing here
 // is secret by itself; the provider key comes from the environment or from a
-// Blockfrost project id the user stored in their own browser.
+// Koios token (or Blockfrost project id) the user stored in their own browser.
 
-import { BROWSER_BLOCKFROST_KEY } from "./reachability";
+import { BROWSER_PROVIDER_KEY, classifyBrowserKey } from "./reachability";
 
 export type NetworkName = "preprod" | "preview";
 
@@ -58,14 +58,17 @@ export function mergeRaw(primary: RawConfig, fallback: RawConfig): RawConfig {
 }
 
 /**
- * Add a Blockfrost project id the user stored in this browser. It is used only
- * when the build has no provider key of its own, so it replaces the Koios
- * public tier but never a key set at build time.
+ * Add a provider key the user stored in this browser: a Koios token, or a
+ * Blockfrost project id for those who already have one. It is used only when
+ * the build has no provider key of its own, so it replaces the Koios public
+ * plan but never a key set at build time.
  */
 export function withBrowserKey(raw: RawConfig, stored: string | null | undefined): RawConfig {
-  const key = (stored ?? "").trim();
-  if (!key || raw.blockfrostProjectId?.trim() || raw.koiosApiKey?.trim()) return raw;
-  return { ...raw, blockfrostProjectId: key };
+  if (raw.blockfrostProjectId?.trim() || raw.koiosApiKey?.trim()) return raw;
+  const network = (raw.network ?? "").trim() === "preview" ? "preview" : "preprod";
+  const key = classifyBrowserKey(stored, network);
+  if (!key) return raw;
+  return key.kind === "koios" ? { ...raw, koiosApiKey: key.token } : { ...raw, blockfrostProjectId: key.projectId };
 }
 
 /** Read the `creditizi.config.json` shape into a RawConfig. */
@@ -145,7 +148,7 @@ export async function loadConfig(env: Record<string, string | undefined>): Promi
   }
   let stored: string | null = null;
   try {
-    stored = globalThis.localStorage?.getItem(BROWSER_BLOCKFROST_KEY) ?? null;
+    stored = globalThis.localStorage?.getItem(BROWSER_PROVIDER_KEY) ?? null;
   } catch {
     // Storage disabled: no browser key.
   }
