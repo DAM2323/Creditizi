@@ -1,4 +1,4 @@
-# Creditizi pitch (draft)
+# Creditizi pitch
 
 Source text of `docs/pitch.pdf`. One section per slide.
 
@@ -58,7 +58,8 @@ Each line is its own UTxO with its own one-shot token: no shared state, no conte
 - Live demo on preprod: https://dam2323.github.io/Creditizi/
 - Final deployment on preprod with the full lifecycle confirmed: open, accept, release, repayments, close with and without a completion receipt, and a line opened at 45% collateral thanks to one receipt.
 - Layer 2 history tiers live: 50% collateral for a new merchant, 45% with 1 receipt, 40% with 3 or more. The 40% floor is enforced in the validator.
-- Over 290 Aiken unit and property tests, plus end-to-end tests on a local devnet, including attack transactions that must fail.
+- Tested end to end on preprod with a real Lace wallet as the merchant, from Open to a close that minted a completion receipt.
+- 288 Aiken unit and property tests for the credit line, plus end-to-end tests on a local devnet, including attack transactions that must fail.
 
 ## 9. Preprod deployment
 
