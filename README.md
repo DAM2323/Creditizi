@@ -44,6 +44,8 @@ Design decision: collateral claims on default charge no protocol fee; the protoc
 
 A merchant who completes a line (every tranche released and fully repaid) may close it with a **receipt of completion**: a token of the `credit_line` policy, locked forever at the script address with a datum naming the line, merchant, supplier, asset and total volume. The plain Close keeps working and mints nothing.
 
+In the frontend, closing a completed line mints the receipt by default: the merchant's Close button reads "Close and mint receipt", with a checkbox to untick for a plain Close. A line that was repaid but not completed (for example 1 of 3 tranches released) can only be closed plainly, because the validator mints a receipt only when every tranche was released and fully repaid; the app says so next to the Close button. To earn a receipt, the supplier must release every tranche and the merchant must repay them all before closing. Closing earlier ends the line for good and gives up its receipt.
+
 When a supplier opens a new line, it can pass the merchant's receipts as reference inputs. Receipts of the same merchant and asset with a volume at least the new tranche amount lower the minimum collateral:
 
 | Distinct valid receipts | Minimum collateral |
