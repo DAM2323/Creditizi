@@ -19,11 +19,19 @@ import {
   settingsRefOf,
 } from "./lib/chain";
 import { type AppConfig, loadConfig } from "./lib/config";
+import { waitFor, holdsOutputOf } from "./lib/confirm";
 import { describeError, explorerTxUrl } from "./lib/format";
 import { BROWSER_PROVIDER_KEY, koiosTokenOf, probeKoios, retryDelaySeconds } from "./lib/reachability";
 
 /** The chain provider cannot be reached from this page; retried with backoff. */
 export type ProviderIssue = { reason: string; retryAt: number; attempt: number };
+
+type Submittable = {
+  sign(): Promise<unknown>;
+  submit(): Promise<unknown>;
+  txHash: string;
+  awaitInclusion?: (options?: { timeoutMs?: number; pollMs?: number }) => Promise<unknown>;
+};
 
 export type TxNotice = { label: string; txHash: string; url: string };
 
@@ -45,7 +53,7 @@ type Ctx = {
   /** Build, sign and submit; shows the tx link or a clear error. */
   run: (
     label: string,
-    build: (c: CreditLineContract) => Promise<{ sign(): Promise<unknown>; submit(): Promise<unknown>; txHash: string }>,
+    build: (c: CreditLineContract) => Promise<Submittable>,
   ) => Promise<boolean>;
   clearError: () => void;
   providerIssue: ProviderIssue | null;
@@ -198,8 +206,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
           { label, txHash: built.txHash, url: explorerTxUrl(config.explorerTxUrl, built.txHash) },
           ...n,
         ]);
-        // Indexers need a moment to see the new block.
-        setTimeout(() => void refresh(), 4000);
+        // Keep every action disabled until the block holds the transaction and
+        // the wallet has seen it, so the next one is not built on spent UTxOs.
+        setBusy(`${label}: waiting for the transaction to be confirmed (about a minute)`);
+        try {
+          await built.awaitInclusion?.({ timeoutMs: 300_000, pollMs: 5_000 });
+        } catch {
+          // The provider could not tell; the wallet check below still decides.
+        }
+        const seen = await waitFor(
+          async () => holdsOutputOf(await wallet!.wallet.getUtxos(), built.txHash),
+          { timeoutMs: 180_000, pollMs: 3_000 },
+        );
+        if (!seen) {
+          setError(`${label} was submitted, but your wallet does not show it yet. Wait for it before the next action.`);
+        }
+        await refresh();
         return true;
       } catch (e) {
         setError(`${label} failed: ${describeError(e)}`);
@@ -208,7 +230,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setBusy(null);
       }
     },
-    [contract, config, refresh],
+    [contract, config, refresh, wallet],
   );
 
   const value: Ctx = {
