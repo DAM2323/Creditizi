@@ -234,14 +234,18 @@ export function LineCard({
           {open ? t("card.hide") : t("card.show")}
         </button>
       </header>
-      <ol className="phases" aria-label={t("card.phase", { phase: PHASES[phase] })}>
+      <ol className="phases" aria-label={t("card.phase", { phase: t(`phase.${PHASES[phase]}`) })}>
         {PHASE_STEPS.map((p, i) => (
           <li
             key={p}
             className={i <= phase ? "done" : i === phase + 1 ? "current" : ""}
             aria-current={i === phase + 1 ? "step" : undefined}
           >
-            {p === "Release" && d.trancheCount > 1n ? `Release ${d.released}/${d.trancheCount}` : p}
+            {p === "Opened"
+              ? t("phase.Opened")
+              : p === "Release" && d.trancheCount > 1n
+                ? `Release ${d.released}/${d.trancheCount}`
+                : p}
           </li>
         ))}
       </ol>
