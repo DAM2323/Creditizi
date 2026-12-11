@@ -292,6 +292,11 @@ export function receiptBlocker(d: LineDatum): string | null {
   return "No receipt: the current tranche is not fully repaid.";
 }
 
+/** Closing now would end the line with tranches never released (and no receipt). */
+export function closeEndsEarly(d: LineDatum): boolean {
+  return canClose(d) && d.collateral > 0n && d.released < d.trancheCount;
+}
+
 export function canAccept(d: LineDatum): boolean {
   return d.collateral === 0n;
 }

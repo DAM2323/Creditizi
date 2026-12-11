@@ -5,6 +5,7 @@ import {
   buildSchedule,
   canClose,
   canCloseWithReceipt,
+  closeEndsEarly,
   shorten,
   describeError,
   installmentOf,
@@ -192,6 +193,11 @@ describe("line state and actions", () => {
     expect(receiptBlocker(done)).toBeNull();
     expect(receiptBlocker(datum({ collateral: 0n, released: 0n }))).toMatch(/never accepted/);
     expect(receiptBlocker(datum({ released: 3n, repaid: 1n }))).toMatch(/not fully repaid/);
+    // Found on preprod: Close was one click away right after Accept.
+    expect(closeEndsEarly(datum({ trancheCount: 1n, released: 0n }))).toBe(true);
+    expect(closeEndsEarly(partial)).toBe(true);
+    expect(closeEndsEarly(done)).toBe(false);
+    expect(closeEndsEarly(datum({ collateral: 0n, released: 0n }))).toBe(false);
   });
 
   it("derives state and close permission", () => {

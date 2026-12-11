@@ -5,6 +5,7 @@ import {
   canAccept,
   canClose,
   canCloseWithReceipt,
+  closeEndsEarly,
   shorten,
   formatAsset,
   formatBps,
@@ -107,7 +108,13 @@ function MerchantLine({ view }: { view: LineView }) {
             onClick={() =>
               void (canCloseWithReceipt(d) && withReceipt
                 ? run("Close with receipt", (c) => c.closeWithReceipt(view))
-                : run("Close line", (c) => c.close(view)))
+                : closeEndsEarly(d) &&
+                    !window.confirm(
+                      `Close for good? ${d.trancheCount - d.released} of ${d.trancheCount} tranches were never ` +
+                        "released, and this line will not mint a receipt.",
+                    )
+                  ? Promise.resolve(false)
+                  : run("Close line", (c) => c.close(view)))
             }
           >
             {canCloseWithReceipt(d) && withReceipt ? "Close and mint receipt" : "Close line"}
