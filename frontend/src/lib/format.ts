@@ -276,6 +276,22 @@ export function canCloseWithReceipt(d: LineDatum): boolean {
   return d.collateral > 0n && d.released === d.trancheCount && d.repaid === d.trancheAmount;
 }
 
+/**
+ * Why a closable line cannot get a receipt, or null when it can. The
+ * validator mints one only when every tranche was released and repaid.
+ */
+export function receiptBlocker(d: LineDatum): string | null {
+  if (canCloseWithReceipt(d)) return null;
+  if (d.collateral === 0n) return "No receipt: the line was never accepted.";
+  if (d.released < d.trancheCount) {
+    return (
+      `No receipt: only ${d.released} of ${d.trancheCount} tranches were released. A receipt needs every ` +
+      "tranche released and fully repaid; ask the supplier to release the rest, or close without one."
+    );
+  }
+  return "No receipt: the current tranche is not fully repaid.";
+}
+
 export function canAccept(d: LineDatum): boolean {
   return d.collateral === 0n;
 }

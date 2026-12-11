@@ -9,6 +9,7 @@ import {
   formatAsset,
   formatBps,
   parseAmount,
+  receiptBlocker,
   leavesDust,
   repaymentBounds,
   repaymentError,
@@ -26,6 +27,7 @@ function MerchantLine({ view }: { view: LineView }) {
   const bounds = repaymentBounds(d);
   const [reviewed, setReviewed] = useState(false);
   const [amountText, setAmountText] = useState("");
+  const [withReceipt, setWithReceipt] = useState(true);
 
   let amount: bigint | null = null;
   let amountProblem: string | null = null;
@@ -88,23 +90,28 @@ function MerchantLine({ view }: { view: LineView }) {
               </button>
             </div>
           )}
+          {canCloseWithReceipt(d) && (
+            <label className="check">
+              <input type="checkbox" checked={withReceipt} onChange={(e) => setWithReceipt(e.target.checked)} />
+              Mint a receipt of completion when closing (it lowers the collateral of your future lines; untick if
+              you do not want one)
+            </label>
+          )}
+          {canClose(d) && !canCloseWithReceipt(d) && d.collateral > 0n && (
+            <p className="muted">{receiptBlocker(d)}</p>
+          )}
           <button
-            className="secondary"
+            className={canCloseWithReceipt(d) && withReceipt ? "" : "secondary"}
             disabled={busy !== null || !canClose(d)}
             title={canClose(d) ? "Close and take back everything in the line" : "Repay every released tranche first"}
-            onClick={() => void run("Close line", (c) => c.close(view))}
+            onClick={() =>
+              void (canCloseWithReceipt(d) && withReceipt
+                ? run("Close with receipt", (c) => c.closeWithReceipt(view))
+                : run("Close line", (c) => c.close(view)))
+            }
           >
-            Close line
+            {canCloseWithReceipt(d) && withReceipt ? "Close and mint receipt" : "Close line"}
           </button>
-          {canCloseWithReceipt(d) && (
-            <button
-              disabled={busy !== null}
-              title="Close the completed line and mint a receipt that lowers your future collateral"
-              onClick={() => void run("Close with receipt", (c) => c.closeWithReceipt(view))}
-            >
-              Close with receipt
-            </button>
-          )}
           {!canClose(d) && <span className="muted">Close needs every released tranche fully repaid.</span>}
         </>
       )}

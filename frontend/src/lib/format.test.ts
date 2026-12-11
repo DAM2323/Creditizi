@@ -17,6 +17,7 @@ import {
   formatQuantity,
   lineState,
   parseAmount,
+  receiptBlocker,
   releaseBlockReason,
   repaymentBounds,
   repaymentError,
@@ -180,6 +181,19 @@ describe("repayment", () => {
 });
 
 describe("line state and actions", () => {
+  // Found on preprod: a 3-tranche line closed after 1 tranche cannot mint a receipt.
+  it("explains when a closable line cannot get a receipt", () => {
+    const partial = datum({ trancheCount: 3n, released: 1n, repaid: 100_000_000n });
+    expect(canClose(partial)).toBe(true);
+    expect(canCloseWithReceipt(partial)).toBe(false);
+    expect(receiptBlocker(partial)).toMatch(/only 1 of 3 tranches were released/);
+    const done = datum({ trancheCount: 3n, released: 3n, repaid: 100_000_000n });
+    expect(canCloseWithReceipt(done)).toBe(true);
+    expect(receiptBlocker(done)).toBeNull();
+    expect(receiptBlocker(datum({ collateral: 0n, released: 0n }))).toMatch(/never accepted/);
+    expect(receiptBlocker(datum({ released: 3n, repaid: 1n }))).toMatch(/not fully repaid/);
+  });
+
   it("derives state and close permission", () => {
     expect(lineState(datum({ collateral: 0n, released: 0n }))).toBe("awaiting-acceptance");
     expect(lineState(datum({ released: 0n }))).toBe("ready");
