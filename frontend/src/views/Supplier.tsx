@@ -23,7 +23,7 @@ import {
 } from "../lib/format";
 import { useT } from "../i18n";
 import { useApp } from "../state";
-import { AddressLink, LineCard, SettingsBanner } from "./shared";
+import { AddressLink, busyWith, LineCard, SettingsBanner, usePressed } from "./shared";
 
 type Unit = "minutes" | "hours" | "days";
 
@@ -266,6 +266,8 @@ function OpenForm() {
             <p className="bad">{tm(parsed.error)}</p>
           )}
           <button
+            className={busyWith(busy, "Open line") ? "loading" : undefined}
+            aria-busy={busyWith(busy, "Open line") || undefined}
             disabled={disabled}
             onClick={() =>
               parsed.ok &&
@@ -318,6 +320,7 @@ function OpenForm() {
 function SupplierLine({ view }: { view: LineView }) {
   const { params, run, busy } = useApp();
   const { t, tm } = useT();
+  const { press, loading } = usePressed();
   const d = view.datum;
   const paused = params?.paused ?? false;
   const block = releaseBlockReason(d, paused);
@@ -350,26 +353,35 @@ function SupplierLine({ view }: { view: LineView }) {
         )}
       </p>
       <button
-        className={block === null ? "" : "secondary"}
+        {...loading("Release tranche", block === null ? "" : "secondary")}
         disabled={busy !== null || block !== null}
         title={block !== null ? tm(block) : t("s.releaseTitle")}
-        onClick={() => void run("Release tranche", async (c) => (await c.release(view)).built)}
+        onClick={() => {
+          press("Release tranche");
+          void run("Release tranche", async (c) => (await c.release(view)).built);
+        }}
       >
         {t("s.release")}
       </button>
       <button
-        className={status.inDefault ? "danger" : "secondary"}
+        {...loading("Claim on default", status.inDefault ? "danger" : "secondary")}
         disabled={busy !== null || !status.inDefault}
         title={status.inDefault ? t("s.claimTitle") : t("s.claimNo")}
-        onClick={() => void run("Claim on default", (c) => c.claim(view))}
+        onClick={() => {
+          press("Claim on default");
+          void run("Claim on default", (c) => c.claim(view));
+        }}
       >
         {t("s.claim")}
       </button>
       <button
-        className="secondary"
+        {...loading("Cancel line", "secondary")}
         disabled={busy !== null || !canCancel(d)}
         title={canCancel(d) ? t("s.cancelTitle") : t("s.cancelNo")}
-        onClick={() => void run("Cancel line", (c) => c.cancel(view))}
+        onClick={() => {
+          press("Cancel line");
+          void run("Cancel line", (c) => c.cancel(view));
+        }}
       >
         {t("s.cancel")}
       </button>

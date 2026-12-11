@@ -21,6 +21,30 @@ import { Icon, type IconName } from "../brand";
 import { useT } from "../i18n";
 import { useApp } from "../state";
 
+/**
+ * Whether the transaction in progress is the one a button starts: the app
+ * labels it with the action name, then adds the confirmation wait after a colon.
+ */
+export function busyWith(busy: string | null, label: string): boolean {
+  return busy !== null && (busy === label || busy.startsWith(`${label}:`));
+}
+
+/**
+ * Remembers which button of a card started the transaction in progress, so
+ * only that one shows the loading state. Display only: it never decides
+ * whether an action may run.
+ */
+export function usePressed() {
+  const { busy } = useApp();
+  const [pressed, setPressed] = useState<string | null>(null);
+  const press = (label: string) => setPressed(label);
+  const loading = (label: string, base = "") => {
+    const on = pressed === label && busyWith(busy, label);
+    return { className: [base, on ? "loading" : ""].filter(Boolean).join(" ") || undefined, "aria-busy": on || undefined };
+  };
+  return { press, loading };
+}
+
 /** A shortened address linked to its page on the configured explorer. */
 export function AddressLink({ address, head = 14, tail = 8 }: { address: string; head?: number; tail?: number }) {
   const { config } = useApp();

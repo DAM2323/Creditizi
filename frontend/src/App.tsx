@@ -384,8 +384,10 @@ function Body({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         ))}
       </nav>
       <Notices />
-      {tab === "supplier" && <SupplierView />}
-      {tab === "merchant" && <MerchantView />}
+      <div className="view" key={tab}>
+        {tab === "supplier" && <SupplierView />}
+        {tab === "merchant" && <MerchantView />}
+      </div>
     </>
   );
 }

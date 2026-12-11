@@ -20,11 +20,12 @@ import {
 } from "../lib/format";
 import { useT } from "../i18n";
 import { useApp } from "../state";
-import { AddressLink, LineCard, SettingsBanner } from "./shared";
+import { AddressLink, LineCard, SettingsBanner, usePressed } from "./shared";
 
 function MerchantLine({ view }: { view: LineView }) {
   const { run, busy } = useApp();
   const { t, tm } = useT();
+  const { press, loading } = usePressed();
   const d = view.datum;
   const unit = assetUnitOf(d);
   const bounds = repaymentBounds(d);
@@ -74,8 +75,12 @@ function MerchantLine({ view }: { view: LineView }) {
             {t("m.reviewed")}
           </label>
           <button
+            {...loading("Accept line")}
             disabled={busy !== null || !reviewed}
-            onClick={() => void run("Accept line", (c) => c.accept(view))}
+            onClick={() => {
+              press("Accept line");
+              void run("Accept line", (c) => c.accept(view));
+            }}
           >
             {t("m.accept", { amount: formatAsset(collateral, unit) })}
           </button>
@@ -110,8 +115,12 @@ function MerchantLine({ view }: { view: LineView }) {
                 </button>
               )}
               <button
+                {...loading("Repay")}
                 disabled={busy !== null || amount === null || amountProblem !== null}
-                onClick={() => amount !== null && void run("Repay", (c) => c.repay(view, amount!))}
+                onClick={() => {
+                  press("Repay");
+                  if (amount !== null) void run("Repay", (c) => c.repay(view, amount!));
+                }}
               >
                 {t("m.repay")}
               </button>
@@ -127,10 +136,14 @@ function MerchantLine({ view }: { view: LineView }) {
             <p className="muted">{tm(receiptBlocker(d) ?? "")}</p>
           )}
           <button
-            className={canClose(d) && d.released > 0n ? "" : "secondary"}
+            {...loading(
+              canCloseWithReceipt(d) && withReceipt ? "Close with receipt" : "Close line",
+              canClose(d) && d.released > 0n ? "" : "secondary",
+            )}
             disabled={busy !== null || !canClose(d)}
             title={canClose(d) ? t("m.closeTitle") : t("m.closeBlockedTitle")}
-            onClick={() =>
+            onClick={() => {
+              press(canCloseWithReceipt(d) && withReceipt ? "Close with receipt" : "Close line");
               void (canCloseWithReceipt(d) && withReceipt
                 ? run("Close with receipt", (c) => c.closeWithReceipt(view))
                 : closeEndsEarly(d) &&
@@ -141,8 +154,8 @@ function MerchantLine({ view }: { view: LineView }) {
                       }),
                     )
                   ? Promise.resolve(false)
-                  : run("Close line", (c) => c.close(view)))
-            }
+                  : run("Close line", (c) => c.close(view)));
+            }}
           >
             {canCloseWithReceipt(d) && withReceipt ? t("m.closeReceipt") : t("m.close")}
           </button>

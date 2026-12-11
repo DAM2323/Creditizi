@@ -308,10 +308,43 @@ th { color: var(--muted); font-weight: 650; font-size: 12.5px; }
   .card .amount { font-size: 26px; }
 }
 
+/* Motion: short, transform and opacity only, so phones keep a steady frame rate. */
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes fade-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes fill-in { from { transform: scaleX(0); } }
+@keyframes pulse { 50% { opacity: 0.55; } }
+.view { animation: fade-in 0.28s ease-out both; }
+.card, .how li, .figure, .steps .step, .receipt { animation: rise 0.42s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.card:nth-of-type(2), .how li:nth-child(2), .figure:nth-child(2), .steps .step:nth-child(2), .receipt:nth-child(2) { animation-delay: 70ms; }
+.card:nth-of-type(3), .how li:nth-child(3), .figure:nth-child(3), .steps .step:nth-child(3), .receipt:nth-child(3) { animation-delay: 140ms; }
+.card:nth-of-type(4), .how li:nth-child(4), .receipt:nth-child(4) { animation-delay: 210ms; }
+.card:nth-of-type(n + 5), .how li:nth-child(5), .receipt:nth-child(n + 5) { animation-delay: 280ms; }
+.card, .how li, .figure { transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease; }
+.card:hover, .how li:hover, .figure:hover { border-color: var(--border-strong); box-shadow: 0 6px 18px rgba(11, 31, 58, 0.08); }
+.how li:hover, .figure:hover { transform: translateY(-2px); }
+.how-icon { transition: transform 0.2s ease; }
+.how li:hover .how-icon { transform: scale(1.08); }
+.progress .fill { transform-origin: left center; animation: fill-in 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 0.15s both; transition: width 0.5s ease; }
+.phases li::before { transform-origin: left center; animation: fill-in 0.45s ease-out both; transition: background-color 0.3s ease; }
+.phases li:nth-child(2)::before { animation-delay: 60ms; }
+.phases li:nth-child(3)::before { animation-delay: 120ms; }
+.phases li:nth-child(4)::before { animation-delay: 180ms; }
+.phases li:nth-child(5)::before { animation-delay: 240ms; }
+.phases li.current::before { animation: fill-in 0.45s ease-out 0.3s both, pulse 1.6s ease-in-out 0.8s 2; }
+button { transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease, color 0.15s ease; }
+button:not(.link):hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(11, 31, 58, 0.12); }
+button:not(.link):active:not(:disabled) { transform: translateY(0); box-shadow: none; }
+.seg button.active, .lang button.active { transition: background-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease; }
+button.loading::before { content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; flex: none; }
+button.loading:disabled { color: var(--ink-2); }
+.banner, .notice, .txpanel { animation: fade-in 0.25s ease-out both; }
+
 /* Motion: none for people who ask for less. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition: none !important; scroll-behavior: auto !important; }
   .spinner { animation: none; border-top-color: var(--amber); }
+  button.loading::before { animation: none; border-right-color: currentColor; opacity: 0.6; }
+  button:not(.link):hover:not(:disabled), .how li:hover, .figure:hover, .how li:hover .how-icon { transform: none; }
 }
 
 /* Card actions: the explanation and the reasons take a full row. */
