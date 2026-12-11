@@ -44,6 +44,11 @@ jobs:
           npm ci --prefix off-chain --no-fund --no-audit
           npm ci --prefix frontend --no-fund --no-audit
 
+      - name: Test the frontend
+        run: |
+          npm --prefix frontend run bundle-blueprint
+          npm --prefix frontend test
+
       - name: Build the frontend
         env:
           VITE_CARDANO_NETWORK: preprod
