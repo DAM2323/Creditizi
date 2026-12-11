@@ -8,6 +8,11 @@ A supplier opens a merchandise credit line for a merchant. The merchant locks co
 - **Live demo (preprod):** https://dam2323.github.io/Creditizi/ (needs a **free Koios token**, see *Try it*).
 - **Status:** hackathon build. Smart contracts are not audited by a third party.
 
+## Quick start
+
+- **Try the live demo (about 2 minutes):** get a free Koios preprod token at https://koios.rest, open https://dam2323.github.io/Creditizi/, paste the token in the page and connect Lace set to preprod. Step by step in *Try it* below.
+- **Check the code in one command:** `just build && just test`. It needs Node.js 22, [Aiken](https://aiken-lang.org) v1.1.24 and [just](https://just.systems). The devnet end-to-end tests also need [Yaci DevKit](https://devkit.yaci.xyz) (`npm install -g @bloxbean/yaci-devkit`); without it they are skipped.
+
 ## Team
 
 - Juan David Porras Aliano
@@ -31,6 +36,8 @@ Key guarantees, all enforced in the validator:
 - **Collateral floor:** the collateral ratio can never be below 40% (`collateral_bps >= 4000`). A new merchant needs at least 50%; receipts of completed lines lower the minimum (see *Layer 2: history tiers*).
 - **Merchant can always exit when paid up:** Close needs neither the supplier nor Settings.
 - **Settings cannot trap funds:** only Open and Release read Settings. Repay, Close, Claim and Cancel never do.
+
+**Cost of a repayment.** Every payment output on Cardano must hold a minimum amount of ada. When the protocol fee is smaller than that minimum, the payer tops up the treasury output to it; the validator checks only that the treasury gets at least the fee and the supplier at least its share. On preprod a fee output holds 1.155080 tADA, so a 30 tADA installment at 0.5% (fee 0.15 tADA) costs the merchant about 1.005 tADA more than the installment, plus the network fee (see the repayments of the test line below). The supplier always receives its full share.
 
 The full design, invariants and threat model are in [docs/design.md](docs/design.md) and [on-chain/INVARIANTS.md](on-chain/INVARIANTS.md).
 
@@ -68,6 +75,13 @@ Known limits, accepted by design and not enforced on-chain:
 1. Get a **free Koios token** for preprod at https://koios.rest (sign up, free plan). The keyless Koios public plan blocks web browsers, so the live demo cannot read the chain without a token.
 2. Open https://dam2323.github.io/Creditizi/ and paste the token in the field of the "Chain provider unreachable" banner. It is stored only in your browser (`localStorage`) and sent only to `https://preprod.koios.rest/api/v1` as an `Authorization: Bearer` header. If you already have a Blockfrost preprod project id, the same field accepts it.
 3. Connect a CIP-30 wallet (Lace or Eternl) set to **preprod** and funded with tADA from the Cardano testnet faucet. Use one wallet as the supplier and a second wallet as the merchant.
+
+### In the app
+
+- **Waiting between actions.** After each transaction the app keeps every button disabled ("waiting for the transaction to be confirmed") until the transaction is in a block and the wallet shows it, up to 3 minutes. A wallet that has not seen the previous transaction still offers the coins it spent, and the ledger refuses a transaction built on them (`BadInputsUTxO`); we hit this on preprod with Lace before adding the wait.
+- **Repay amounts.** The field suggests one installment, and the exact balance for the last one. It refuses an amount that would leave less than one installment owed and offers to pay the full balance instead, so a line never ends with a remainder of a few lovelace.
+- **Close with receipt by default.** See *Layer 2: history tiers*. Closing a line with tranches never released asks for confirmation, because it ends the line for good without a receipt.
+- **Errors.** A refused transaction shows the node's own reason after "Reason:".
 
 ### Run the frontend locally
 
@@ -121,7 +135,7 @@ Other commands: `line-accept`, `line-release`, `line-repay`, `line-close`, `line
 
 ## Provider warning: Koios public tier
 
-The live demo and the example configuration use the **Koios public tier** (`KOIOS_PUBLIC=true` / `VITE_KOIOS_PUBLIC=true`). It needs no API key but is rate limited and has no availability guarantee, so requests can fail under load. Retry after a few seconds. For anything beyond a demo, use your own Koios token (or an existing Blockfrost key).
+The live demo build and the command line examples use the **Koios public tier** (`KOIOS_PUBLIC=true` / `VITE_KOIOS_PUBLIC=true`). It needs no API key but is rate limited and has no availability guarantee, so requests can fail under load. Retry after a few seconds. In a browser it does not work at all (below), so the live demo asks for a free Koios token.
 
 From a web page the public tier is not usable: in our tests its preflight answers carry CORS headers but its actual responses do not, so the browser blocks every call. The command line is not affected. A free Koios token (https://koios.rest) is sent as `Authorization: Bearer <token>`, which the Koios preflight allows. The frontend probes Koios on load; when it cannot reach it, it says why, retries automatically (5, 10, 20, 40, then every 60 seconds) and offers a field to paste a Koios token, or a Blockfrost preprod project id for those who already have one (Blockfrost no longer accepts new accounts). The key is stored only in your browser (`localStorage`), sent only to that provider, and used only when the build has no provider key of its own.
 
@@ -163,6 +177,46 @@ Rehearsal of the full lifecycle on the final deployment, every transaction confi
 | Line C: open at 45% collateral, using line A's receipt as reference input | [`3d4f9ab4...be4191b3`](https://preprod.cexplorer.io/tx/3d4f9ab47634504420c3fb269c982181055fe3c70e0dde414b650237be4191b3) |
 | Line C: cancel | [`97f1a14a...e10ddd12`](https://preprod.cexplorer.io/tx/97f1a14a9d8d3867ca634fbc78888efd310b00919c59826ca8dcc35de10ddd12) |
 
+### Tested with a real wallet
+
+After the rehearsal, the full flow was run from the live demo with a Lace wallet as the merchant (`addr_test1qre9sev0…e3ha2u`), every transaction confirmed on preprod.
+
+Line `48ee34a2…c05cd490` (supplier: a second Lace wallet; 100 tADA tranche, 3 tranches, 3 installments). Three repayments of the then default 33.333333 tADA left 1 lovelace owed; it was paid in a fourth repayment and the line was closed plainly. Only 1 of 3 tranches was released, so it could not mint a receipt. These two findings led to the repay amount rules and the receipt explanation above.
+
+| Step | Transaction |
+|---|---|
+| Open | [`7a231bca...bfd9acb2`](https://preprod.cexplorer.io/tx/7a231bca550504133e2b69841aef1e120fe498ab3ae9b35fb301859ebfd9acb2) |
+| Accept | [`b7ab3bad...0923a835`](https://preprod.cexplorer.io/tx/b7ab3bad5564563ad3a0b3d7d9a0b175c093ab3a86e742a29603b99b0923a835) |
+| Release | [`36f7e2e7...28ea6c0f`](https://preprod.cexplorer.io/tx/36f7e2e7f680792e889c7280bbdf86f9dd38d81059a90301a046f50228ea6c0f) |
+| Repay 33.333333 tADA | [`b99362fe...f14973f2`](https://preprod.cexplorer.io/tx/b99362fe0a4d41a49830cef57f5ababc3567dfb605ef88207b6f4bf5f14973f2) |
+| Repay 33.333333 tADA | [`b98ded62...b05a0b07`](https://preprod.cexplorer.io/tx/b98ded620fe0d1ea4567ab7bbc8f92b590fc0b02de71307f78568fc2b05a0b07) |
+| Repay 33.333333 tADA | [`f0faf4a9...484767fa`](https://preprod.cexplorer.io/tx/f0faf4a929d39da908dfb8eac916f9a8ec956b3c4e3b8b434e0811a8484767fa) |
+| Repay 0.000001 tADA | [`64350936...7c19eda6`](https://preprod.cexplorer.io/tx/643509360d683e76b672d688d1259548b936b5135d042ffce0c606b47c19eda6) |
+| Close (no receipt) | [`840a7fe1...dfd1be2c`](https://preprod.cexplorer.io/tx/840a7fe16b921f92372422de62f519a3b984b622c8408d651bcae6a4dfd1be2c) |
+
+Line `d02f9408…b24395ff` (supplier: the team's throwaway wallet through the CLI; 60 tADA tranche, 1 tranche, 2 installments, 30 days, 50% collateral). The merchant accepted, repaid and closed with a receipt from the app.
+
+| Step | Transaction |
+|---|---|
+| Open | [`5afe7422...d30a7b8b`](https://preprod.cexplorer.io/tx/5afe74222fec6c76e22d728e6bfcdf339d5f88a1892d285a1766402bd30a7b8b) |
+| Accept | [`09fab659...78fa0e05`](https://preprod.cexplorer.io/tx/09fab659efe9b06e1c3fcf5a479294637564d9ad00c7a3b4b1aca16378fa0e05) |
+| Release | [`e06b662c...36492793`](https://preprod.cexplorer.io/tx/e06b662c9b60e978af1866bc75747f0499e26920ee78dbcf667f5aee36492793) |
+| Repay 30 tADA | [`8cf0ca49...e6b91de3`](https://preprod.cexplorer.io/tx/8cf0ca49813396a47784ccbea8bab3c4106a2742c825846973366ddce6b91de3) |
+| Repay 30 tADA | [`0bf3f860...152e6d57`](https://preprod.cexplorer.io/tx/0bf3f860ff83c22e199562bc88ef757353e04a72b6dbc09c645a3e65152e6d57) |
+| Close with receipt (burns the line token, mints receipt `a97119cb…3d03ce51`, volume 60 tADA) | [`69106e9e...1f8e2d41`](https://preprod.cexplorer.io/tx/69106e9e9fac3117478366966275138ecae356d1ab10a33cd31d0be01f8e2d41) |
+| Next line to the same merchant at 45% collateral, with that receipt as reference input (waiting for acceptance) | [`bc9a94bd...dff7ad9f`](https://preprod.cexplorer.io/tx/bc9a94bd3f3b2eb85fd2a7322a5b2d2901ea8ced85a87c66d67aa68ddff7ad9f) |
+
+## Limitations
+
+- **Not audited.** The validators had internal reviews only. contracts-library is pre-release and not audited either.
+- **Trusted administrator.** The Settings administrator sets the fee, the treasury and the pause switch for new lines (see *Trust assumptions*). On preprod it is the team's throwaway wallet.
+- **Receipts** can be farmed by a colluding supplier and merchant, and do not measure punctuality (see *Layer 2: history tiers*).
+- **No grace period.** An installment is due the moment its checkpoint passes; after that the supplier may claim.
+- **Minimum ada per output.** Each repayment costs about 1 tADA more than the installment on preprod (see *Cost of a repayment*).
+- **Provider.** The browser app needs a Koios token (or an existing Blockfrost key); the keyless Koios plan is blocked in browsers.
+- **tADA only in the app.** The validator supports any native token, but the frontend and the demo use tADA.
+- **The command line** checks fewer things than the app: `line-repay` accepts an amount that leaves a remainder below one installment, and there is no confirmation before an early close.
+
 ## Repository layout
 
 ```
@@ -180,7 +234,7 @@ creditizi/
 
 This repository was started from the **files generated by the cardano-init template** ([cardano-init](https://github.com/input-output-hk/cardano-init), `--contracts-library` option, Yaci devnet). The first commit contains them unchanged. They include:
 
-- The project scaffolding: root and component `Justfile`s, `AGENTS.md` and its companion config file, `.gitignore`, `.env`, `blueprint/.gitkeep` and the template README (since rewritten).
+- The project scaffolding: root and component `Justfile`s, `AGENTS.md` and its companion config file (since removed), `.gitignore`, `.env`, `blueprint/.gitkeep` and the template README (since rewritten).
 - The worked example from the template: the `gift_card` validator (`on-chain/validators/giftcard.ak`, `on-chain/lib/helpers.ak`, `on-chain/lib/protocol_settings.ak`), its off-chain code (`off-chain/src/contract.ts`, `off-chain/src/settings.ts` and their tests), and the `spec/` folder. They are kept as reference and are not part of Creditizi's logic. The one-shot minting pattern of the line token follows the gift card policy.
 - The off-chain plumbing: `off-chain/src/cli.ts`, `off-chain/src/node.ts`, `off-chain/src/index.ts`, `off-chain/scripts/bundle-blueprint.mjs`. These were extended (provider options and the credit line commands).
 - The devnet component (`devnet/`), unchanged.
