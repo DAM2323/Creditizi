@@ -59,6 +59,11 @@ button:focus-visible, a:focus-visible { box-shadow: 0 0 0 5px rgba(8, 127, 96, 0
 .top-inner { max-width: 1120px; margin: 0 auto; padding: 12px 20px; display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
 .brand { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -0.02em; }
 .brand svg { flex: none; }
+.logo { display: inline-flex; align-items: center; gap: 9px; }
+.wordmark { font-family: var(--font-title); font-size: 22px; font-weight: 800; letter-spacing: -0.03em; color: var(--ink); }
+.wordmark span { color: var(--primary); }
+.icon { flex: none; display: block; }
+.txsteps li { display: flex; align-items: center; gap: 6px; }
 .spacer { flex: 1; }
 .chip { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; font-weight: 600; color: var(--ink-2); white-space: nowrap; max-width: 100%; }
 .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
@@ -151,9 +156,9 @@ input[aria-invalid="true"] { border-color: var(--red); }
 .figure { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 16px; }
 .figure strong { display: block; font-family: var(--font-title); font-size: 24px; font-weight: 800; line-height: 1.1; color: var(--ink); }
 .figure span { display: block; font-size: 13px; color: var(--muted); margin-top: 6px; }
-.how { list-style: none; padding: 0; margin: 12px 0 8px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; counter-reset: how; }
-.how li { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 14px; font-size: 13.5px; color: var(--ink-2); counter-increment: how; }
-.how li::before { content: counter(how); display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; margin-bottom: 8px; background: var(--primary-soft); color: var(--primary-text); font-weight: 800; font-family: var(--font-title); }
+.how { list-style: none; padding: 0; margin: 12px 0 8px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.how li { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 14px; font-size: 13.5px; color: var(--ink-2); }
+.how-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; margin-bottom: 8px; background: var(--primary-soft); color: var(--primary-text); }
 .how strong { display: block; color: var(--ink); font-family: var(--font-title); font-size: 15px; margin-bottom: 2px; }
 
 /* Getting started: three steps with their state */
@@ -284,8 +289,8 @@ th { color: var(--muted); font-weight: 650; font-size: 12.5px; }
   h2 { font-size: 25px; }
   .panel, .card, .dark { padding: 18px; }
   .figures, .how, .grid, .summary, .txsteps { grid-template-columns: 1fr; }
-  .how li { display: grid; grid-template-columns: 28px 1fr; column-gap: 12px; padding: 12px 14px; }
-  .how li::before { margin: 0; grid-row: span 2; }
+  .how li { display: grid; grid-template-columns: 36px 1fr; column-gap: 12px; padding: 12px 14px; }
+  .how-icon { margin: 0; grid-row: span 2; }
   .tiers { gap: 6px; }
   .tiers li { padding: 10px 4px; }
   .tiers strong { font-size: 20px; }

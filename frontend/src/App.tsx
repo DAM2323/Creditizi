@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { Icon, type IconName, Logo } from "./brand";
 import { LangProvider, useT } from "./i18n";
 
 import { AppProvider, useApp } from "./state";
@@ -10,16 +11,6 @@ import { SupplierView } from "./views/Supplier";
 
 type Tab = "supplier" | "merchant";
 
-
-function Logo() {
-  return (
-    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="9" fill="#087F60" />
-      <path d="M21.5 11.2a7 7 0 1 0 0 9.6" fill="none" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" />
-      <circle cx="22.2" cy="16" r="2" fill="#F2A93B" />
-    </svg>
-  );
-}
 
 function LangSwitch() {
   const { lang, setLang, t } = useT();
@@ -70,8 +61,7 @@ function Header({ tab }: { tab: Tab }) {
     <header className="top">
       <div className="top-inner">
         <h1 className="brand">
-          <Logo />
-          Creditizi
+          <Logo label={t("logo.alt")} />
         </h1>
         <span className="pill net">{config?.network ?? "..."}</span>
         <div className="spacer" />
@@ -123,7 +113,7 @@ function TxPanel({ busy }: { busy: string }) {
       <ol className="txsteps">
         {steps.map((st, i) => (
           <li key={st} className={i < current ? "done" : i === current ? "current" : ""}>
-            {i < current ? "\u2713 " : ""}
+            {i < current && <Icon name="check" size={14} />}
             {st}
           </li>
         ))}
@@ -238,7 +228,7 @@ function ProviderBanner() {
   );
 }
 
-type Step = { title: string; status: "done" | "todo" | "warn"; detail: string };
+type Step = { title: string; icon: IconName; status: "done" | "todo" | "warn"; detail: string };
 
 function GetStarted({ tab, across = false }: { tab: Tab; across?: boolean }) {
   const { config, providerIssue, hasBrowserKey, wallet, wallets } = useApp();
@@ -246,9 +236,10 @@ function GetStarted({ tab, across = false }: { tab: Tab; across?: boolean }) {
   if (!config) return null;
   const provider = config.provider;
   const chain: Step = providerIssue
-    ? { title: t("start.token"), status: "warn", detail: t("start.token.warn") }
+    ? { title: t("start.token"), icon: "key", status: "warn", detail: t("start.token.warn") }
     : {
         title: t("start.token"),
+        icon: "key",
         status: "done",
         detail: hasBrowserKey
           ? t("start.token.saved", {
@@ -264,30 +255,39 @@ function GetStarted({ tab, across = false }: { tab: Tab; across?: boolean }) {
     ? wallet.networkId !== 0
       ? {
           title: t("start.wallet"),
+          icon: "wallet",
           status: "warn",
           detail: t("start.wallet.mainnet", { name: wallet.name, network: config.network }),
         }
-      : { title: t("start.wallet"), status: "done", detail: `${wallet.name} ${shorten(wallet.address, 12, 6)}` }
+      : { title: t("start.wallet"), icon: "wallet", status: "done", detail: `${wallet.name} ${shorten(wallet.address, 12, 6)}` }
     : {
         title: t("start.wallet"),
+        icon: "wallet",
         status: "todo",
         detail: wallets.length === 0 ? t("start.wallet.install") : t("start.wallet.connect"),
       };
   const role: Step = wallet
     ? {
         title: t("start.role"),
+        icon: "user",
         status: "done",
         detail: tab === "supplier" ? t("start.role.supplier") : t("start.role.merchant"),
       }
-    : { title: t("start.role"), status: "todo", detail: t("start.role.todo") };
+    : { title: t("start.role"), icon: "user", status: "todo", detail: t("start.role.todo") };
   const steps = [chain, walletStep, role];
   if (across && steps.every((st) => st.status === "done")) return null;
   return (
     <ol className={across ? "steps across" : "steps"} aria-label={t("start.aria")}>
-      {steps.map((st, i) => (
-        <li key={st.title} className={`step ${st.status}`}>
-          <span className="step-mark" aria-hidden="true">
-            {st.status === "done" ? "\u2713" : st.status === "warn" ? "!" : i + 1}
+      {steps.map((st) => (
+        <li key={st.icon} className={`step ${st.status}`}>
+          <span className="step-mark">
+            {st.status === "done" ? (
+              <Icon name="check" label={t("icon.done")} />
+            ) : st.status === "warn" ? (
+              <Icon name="alert" label={t("icon.attention")} />
+            ) : (
+              <Icon name={st.icon} />
+            )}
           </span>
           <span>
             <strong>{st.title}</strong>
@@ -301,6 +301,13 @@ function GetStarted({ tab, across = false }: { tab: Tab; across?: boolean }) {
 
 /** Contract action names: shown as they are in every language. */
 const HOW_STEPS = ["Open", "Accept", "Release", "Repay", "Close"] as const;
+const HOW_ICON: Record<(typeof HOW_STEPS)[number], IconName> = {
+  Open: "open",
+  Accept: "lock",
+  Release: "send",
+  Repay: "coins",
+  Close: "receipt",
+};
 
 function Hero({ tab }: { tab: Tab }) {
   const { params } = useApp();
@@ -336,6 +343,9 @@ function Hero({ tab }: { tab: Tab }) {
       <ol className="how">
         {HOW_STEPS.map((step) => (
           <li key={step}>
+            <span className="how-icon">
+              <Icon name={HOW_ICON[step]} size={20} />
+            </span>
             <strong>{step}</strong>
             {t(`how.${step.toLowerCase()}`)}
           </li>

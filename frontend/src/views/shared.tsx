@@ -17,6 +17,7 @@ import {
   shorten,
   STATE_LABEL,
 } from "../lib/format";
+import { Icon, type IconName } from "../brand";
 import { useT } from "../i18n";
 import { useApp } from "../state";
 
@@ -158,6 +159,13 @@ export function LineTerms({ view }: { view: LineView }) {
 /** Short labels for the phase bar: each step names the action that reaches it. */
 const PHASE_STEPS = ["Opened", "Accept", "Release", "Repay", "Close"] as const;
 
+const STATE_ICON: Record<ReturnType<typeof lineState>, IconName> = {
+  "awaiting-acceptance": "clock",
+  ready: "lock",
+  active: "repeat",
+  settled: "check",
+};
+
 const STATE_PILL: Record<ReturnType<typeof lineState>, string> = {
   "awaiting-acceptance": "pending",
   ready: "pending",
@@ -192,7 +200,10 @@ export function LineCard({
           </div>
           <div className="line-id">
             <strong title={d.lineId}>{t("card.line", { id: shorten(d.lineId, 8, 6) })}</strong>
-            <span className={`pill ${STATE_PILL[state]}`}>{tm(STATE_LABEL[state])}</span>
+            <span className={`pill ${STATE_PILL[state]}`}>
+              <Icon name={STATE_ICON[state]} size={14} />
+              {tm(STATE_LABEL[state])}
+            </span>
           </div>
         </div>
         <button className="link" onClick={() => setOpen(!open)} aria-expanded={open}>
