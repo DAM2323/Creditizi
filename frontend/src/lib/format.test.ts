@@ -4,6 +4,8 @@ import type { LineDatum } from "creditizi-off-chain";
 import {
   buildSchedule,
   canClose,
+  canCloseWithReceipt,
+  shorten,
   describeError,
   durationToMs,
   explorerTxUrl,
@@ -131,6 +133,17 @@ describe("line state and actions", () => {
     expect(canClose(datum())).toBe(false);
     expect(canClose(datum({ released: 0n }))).toBe(true);
     expect(canClose(datum({ repaid: 100_000_000n }))).toBe(true);
+  });
+  it("offers a receipt only for a completed line", () => {
+    const full = datum({ released: 3n, trancheCount: 3n, repaid: 100_000_000n });
+    expect(canCloseWithReceipt(full)).toBe(true);
+    expect(canCloseWithReceipt({ ...full, repaid: 1n })).toBe(false);
+    expect(canCloseWithReceipt({ ...full, released: 2n })).toBe(false);
+    expect(canCloseWithReceipt({ ...full, collateral: 0n })).toBe(false);
+  });
+  it("shortens long identifiers only", () => {
+    expect(shorten("abc")).toBe("abc");
+    expect(shorten("a".repeat(56))).toBe("aaaaaaaaaa...aaaaaa");
   });
   it("blocks Release when paused or not ready", () => {
     expect(releaseBlockReason(datum({ released: 0n }), true)).toMatch(/paused/);

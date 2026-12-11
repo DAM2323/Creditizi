@@ -1,5 +1,11 @@
-import { useMemo, useState } from "react";
-import { type LineView, requiredCollateral } from "creditizi-off-chain";
+import { useEffect, useMemo, useState } from "react";
+import {
+  type LineView,
+  type MerchantTier,
+  paymentKeyHash,
+  requiredCollateral,
+  tierMinBps,
+} from "creditizi-off-chain";
 
 import {
   buildSchedule,
@@ -11,6 +17,7 @@ import {
   parseAmount,
   releaseBlockReason,
   scheduleStatus,
+  shorten,
 } from "../lib/format";
 import { useApp } from "../state";
 import { LineCard, SettingsBanner } from "./shared";
@@ -18,7 +25,7 @@ import { LineCard, SettingsBanner } from "./shared";
 type Unit = "minutes" | "hours" | "days";
 
 function OpenForm() {
-  const { params, run, busy, config } = useApp();
+  const { params, run, busy, config, contract } = useApp();
   const [merchant, setMerchant] = useState("");
   const [amount, setAmount] = useState("100");
   const [count, setCount] = useState("3");
@@ -26,7 +33,47 @@ function OpenForm() {
   const [unit, setUnit] = useState<Unit>("days");
   const [installments, setInstallments] = useState("3");
   const [collateral, setCollateral] = useState("50");
+  const [tier, setTier] = useState<MerchantTier | null>(null);
+  const [tierError, setTierError] = useState<string | null>(null);
   const paused = params?.paused ?? false;
+
+  const trancheAmountForTier = useMemo(() => {
+    try {
+      return parseAmount(amount);
+    } catch {
+      return null;
+    }
+  }, [amount]);
+
+  // Look up the merchant's receipts (history tier) when the address is a valid key address.
+  useEffect(() => {
+    setTier(null);
+    setTierError(null);
+    const address = merchant.trim();
+    if (!contract || address === "" || trancheAmountForTier === null) return;
+    try {
+      paymentKeyHash(address);
+    } catch {
+      return;
+    }
+    let cancelled = false;
+    void contract
+      .merchantTier({ merchant: address, minVolume: trancheAmountForTier })
+      .then((t) => {
+        if (!cancelled) setTier(t);
+      })
+      .catch((e) => {
+        if (!cancelled) setTierError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [contract, merchant, trancheAmountForTier]);
+
+  const minBps = tier?.minBps ?? tierMinBps(0);
+
+  // The collateral field keeps its 50% default: the tier minimum is shown as a
+  // hint and never lowers the supplier's protection without an explicit edit.
 
   const parsed = useMemo(() => {
     try {
@@ -41,12 +88,15 @@ function OpenForm() {
       }
       if (!(termMs > 0)) throw new Error("Term must be positive");
       if (termMs % inst !== 0) throw new Error("Term in ms must divide evenly by installments");
-      if (collateralBps < 4000 || collateralBps > 10000) throw new Error("Collateral: 40% to 100%");
+      if (collateralBps > 10000) throw new Error("Collateral: at most 100%");
+      if (collateralBps < minBps) {
+        throw new Error(`Collateral: at least ${minBps / 100}% for this merchant's history`);
+      }
       return { ok: true as const, trancheAmount, termMs, inst, trancheCount, collateralBps };
     } catch (e) {
       return { ok: false as const, error: e instanceof Error ? e.message : String(e) };
     }
-  }, [amount, count, term, unit, installments, collateral]);
+  }, [amount, count, term, unit, installments, collateral, minBps]);
 
   const preview = useMemo(() => {
     if (!parsed.ok) return null;
@@ -98,10 +148,41 @@ function OpenForm() {
           <input value={installments} onChange={(e) => setInstallments(e.target.value)} inputMode="numeric" />
         </label>
         <label>
-          Collateral (% of tranche, min 40)
-          <input value={collateral} onChange={(e) => setCollateral(e.target.value)} inputMode="decimal" />
+          Collateral (% of tranche, min {minBps / 100})
+          <input
+            value={collateral}
+            onChange={(e) => setCollateral(e.target.value)}
+            inputMode="decimal"
+          />
         </label>
       </div>
+      {tier && (
+        <div className="muted">
+          <p>
+            Merchant history: {tier.receipts.length} valid receipt{tier.receipts.length === 1 ? "" : "s"}{" "}
+            (3 count at most). This merchant may go as low as {tier.minBps / 100}% (50% with none, 45% with 1 or 2,
+            40% with 3). The field stays at what you enter; lower it only if you accept the larger exposure.
+          </p>
+          {tier.receipts.length > 0 && (
+            <ul>
+              {tier.receipts.map((r) => (
+                <li key={r.lineId}>
+                  Issued by supplier{" "}
+                  <span title={r.supplier}>
+                    <code>{shorten(r.supplier)}</code>
+                  </span>
+                  , line{" "}
+                  <span title={r.lineId}>
+                    <code>{shorten(r.lineId)}</code>
+                  </span>
+                  , volume {formatAsset(r.datum.volume)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {tierError && <p className="bad">Could not read the merchant's receipts: {tierError}</p>}
       {params && (
         <p className="muted">
           Frozen at open from Settings: fee {formatBps(params.feeBps)}, treasury {params.treasury}.

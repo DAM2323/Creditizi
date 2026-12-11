@@ -1,9 +1,11 @@
-import { useState } from "react";
-import { assetUnitOf, type LineView, requiredCollateral } from "creditizi-off-chain";
+import { useEffect, useState } from "react";
+import { assetUnitOf, type LineView, type ReceiptView, requiredCollateral } from "creditizi-off-chain";
 
 import {
   canAccept,
   canClose,
+  canCloseWithReceipt,
+  shorten,
   formatAsset,
   formatBps,
   parseAmount,
@@ -86,10 +88,62 @@ function MerchantLine({ view }: { view: LineView }) {
           >
             Close line
           </button>
+          {canCloseWithReceipt(d) && (
+            <button
+              disabled={busy !== null}
+              title="Close the completed line and mint a receipt that lowers your future collateral"
+              onClick={() => void run("Close with receipt", (c) => c.closeWithReceipt(view))}
+            >
+              Close with receipt
+            </button>
+          )}
           {!canClose(d) && <span className="muted">Close needs every released tranche fully repaid.</span>}
         </>
       )}
     </LineCard>
+  );
+}
+
+function MyReceipts({ keyHash }: { keyHash: string }) {
+  const { contract, lines } = useApp();
+  const [receipts, setReceipts] = useState<ReceiptView[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  // Re-read when the line list changes (a close with receipt adds one).
+  useEffect(() => {
+    if (!contract) return;
+    let cancelled = false;
+    contract
+      .listReceipts({ merchant: keyHash })
+      .then((r) => !cancelled && setReceipts(r))
+      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [contract, keyHash, lines]);
+  return (
+    <section>
+      <h3>My receipts ({receipts.length})</h3>
+      <p className="muted">
+        Each receipt of a completed line lowers the collateral of your next lines: 45% with 1 or 2, 40% with 3.
+      </p>
+      {error && <p className="bad">Could not read receipts: {error}</p>}
+      {receipts.length === 0 && !error && <p className="muted">No receipts yet.</p>}
+      <ul>
+        {receipts.map((r) => (
+          <li key={r.lineId}>
+            Issued by supplier{" "}
+            <span title={r.supplier}>
+              <code>{shorten(r.supplier)}</code>
+            </span>
+            , line{" "}
+            <span title={r.lineId}>
+              <code>{shorten(r.lineId)}</code>
+            </span>
+            , volume {formatAsset(r.datum.volume)}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -112,6 +166,7 @@ export function MerchantView() {
           <MerchantLine key={l.datum.lineId} view={l} />
         ))}
       </section>
+      <MyReceipts keyHash={wallet.keyHash} />
     </>
   );
 }

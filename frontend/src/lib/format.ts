@@ -238,6 +238,11 @@ export function canClose(d: LineDatum): boolean {
   return d.released === 0n || d.repaid >= d.trancheAmount;
 }
 
+/** A completed line can be closed with a receipt: accepted, all tranches released, the last one repaid. */
+export function canCloseWithReceipt(d: LineDatum): boolean {
+  return d.collateral > 0n && d.released === d.trancheCount && d.repaid === d.trancheAmount;
+}
+
 export function canAccept(d: LineDatum): boolean {
   return d.collateral === 0n;
 }
