@@ -128,3 +128,21 @@ th { color: var(--muted); font-weight: 600; }
 .step.warn { border-color: #f6c7c3; }
 .step.warn .step-mark { background: var(--bad-soft); color: var(--bad); }
 @media (max-width: 720px) { .steps { grid-template-columns: 1fr; gap: 6px; } .step { padding: 8px 12px; } }
+
+/* Line card: phase bar and key figures */
+.phases { list-style: none; display: flex; gap: 4px; padding: 0; margin: 14px 0 10px; counter-reset: phase; }
+.phases li { flex: 1; text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); padding-top: 8px; border-top: 4px solid #e2e7ee; }
+.phases li.done { color: var(--ok); border-top-color: #4ea574; }
+.phases li.current { color: var(--accent); border-top-color: var(--accent); }
+.summary { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
+.summary div { display: flex; flex-direction: column; }
+.summary dt { font-size: 12px; color: var(--muted); }
+.summary dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .phases li { font-size: 11px; } }
+
+/* Who is connected, and empty states */
+.whoami { margin: 4px 0 8px; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
+.empty { background: var(--surface); border: 1px dashed #c5cdd9; border-radius: var(--radius); padding: 16px 20px; }
+.empty p:first-child { font-weight: 600; margin-top: 0; }
+.panel.empty h3 { margin-top: 0; }
+.panel > h3:first-child, .card > h3:first-child { margin-top: 0; }

@@ -8,12 +8,32 @@ import {
   formatBps,
   formatDuration,
   formatTime,
+  explorerAddressUrl,
+  linePhase,
   lineState,
+  owedNow,
+  PHASES,
   scheduleStatus,
   shorten,
   STATE_LABEL,
 } from "../lib/format";
 import { useApp } from "../state";
+
+/** A shortened address linked to its page on the configured explorer. */
+export function AddressLink({ address, head = 14, tail = 8 }: { address: string; head?: number; tail?: number }) {
+  const { config } = useApp();
+  const url = config ? explorerAddressUrl(config.explorerTxUrl, address) : null;
+  const text = shorten(address, head, tail);
+  return url ? (
+    <a href={url} target="_blank" rel="noreferrer" title={address} className="mono">
+      {text}
+    </a>
+  ) : (
+    <span title={address} className="mono">
+      {text}
+    </span>
+  );
+}
 
 export function SettingsBanner() {
   const { params, paramsError, config, providerIssue } = useApp();
@@ -26,7 +46,9 @@ export function SettingsBanner() {
     <div className={`banner ${params.paused ? "warn" : ""}`}>
       <strong>Protocol Settings (read only)</strong>
       <span>Fee: {formatBps(params.feeBps)} of every repayment</span>
-      <span title={params.treasury}>Treasury: {shorten(params.treasury, 14, 8)}</span>
+      <span>
+        Treasury: <AddressLink address={params.treasury} />
+      </span>
       <span className={params.paused ? "pill bad" : "pill ok"}>
         {params.paused ? "Paused: Open and Release are disabled" : "Active"}
       </span>
@@ -83,9 +105,9 @@ export function LineTerms({ view }: { view: LineView }) {
   const d = view.datum;
   const unit = assetUnitOf(d);
   const deposit = depositOf(d);
-  const rows: [string, string][] = [
-    ["Supplier", shorten(d.supplierAddress, 14, 8)],
-    ["Merchant", shorten(d.merchantAddress, 14, 8)],
+  const rows: [string, React.ReactNode][] = [
+    ["Supplier", <AddressLink address={d.supplierAddress} />],
+    ["Merchant", <AddressLink address={d.merchantAddress} />],
     ["Tranche amount", formatAsset(d.trancheAmount, unit)],
     ["Tranches", `${d.released.toString()} released of ${d.trancheCount.toString()}`],
     ["Term per tranche", formatDuration(d.termMs)],
@@ -96,7 +118,7 @@ export function LineTerms({ view }: { view: LineView }) {
         (d.collateral > 0n ? ` (locked: ${formatAsset(d.collateral, unit)})` : " (not locked yet)"),
     ],
     ["Protocol fee (frozen)", `${formatBps(d.feeBps)} of each repayment`],
-    ["Treasury (frozen)", shorten(d.treasury, 14, 8)],
+    ["Treasury (frozen)", <AddressLink address={d.treasury} />],
     ["Repaid on current tranche", formatAsset(d.repaid, unit)],
   ];
   if (deposit !== undefined) rows.push(["Deposit", formatAsset(deposit, "lovelace")]);
@@ -122,18 +144,45 @@ export function LineCard({
   openByDefault?: boolean;
 }) {
   const [open, setOpen] = useState(openByDefault);
-  const state = lineState(view.datum);
+  const d = view.datum;
+  const state = lineState(d);
+  const phase = linePhase(d);
+  const unit = assetUnitOf(d);
   return (
     <article className="card">
       <header>
         <div>
-          <strong title={view.datum.lineId}>Line {shorten(view.datum.lineId, 8, 6)}</strong>
+          <strong title={d.lineId}>Line {shorten(d.lineId, 8, 6)}</strong>
           <span className={`pill ${state === "active" ? "warn" : "ok"}`}>{STATE_LABEL[state]}</span>
         </div>
-        <button className="link" onClick={() => setOpen(!open)}>
+        <button className="link" onClick={() => setOpen(!open)} aria-expanded={open}>
           {open ? "Hide terms and schedule" : "Show terms and schedule"}
         </button>
       </header>
+      <ol className="phases" aria-label={`Phase: ${PHASES[phase]}`}>
+        {PHASES.map((p, i) => (
+          <li key={p} className={i < phase ? "done" : i === phase ? "current" : ""} aria-current={i === phase ? "step" : undefined}>
+            {p === "Released" && d.trancheCount > 1n ? `Released ${d.released}/${d.trancheCount}` : p}
+          </li>
+        ))}
+      </ol>
+      <dl className="summary">
+        <div>
+          <dt>Tranche</dt>
+          <dd>{formatAsset(d.trancheAmount, unit)}</dd>
+        </div>
+        <div>
+          <dt>Collateral</dt>
+          <dd>
+            {formatBps(d.collateralBps)}
+            {d.collateral > 0n ? ` (${formatAsset(d.collateral, unit)} locked)` : ""}
+          </dd>
+        </div>
+        <div>
+          <dt>Owed now</dt>
+          <dd>{formatAsset(owedNow(d), unit)}</dd>
+        </div>
+      </dl>
       {open && (
         <>
           <LineTerms view={view} />

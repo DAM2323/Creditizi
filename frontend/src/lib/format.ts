@@ -248,6 +248,29 @@ export function lineState(d: LineDatum): LineState {
   return d.repaid < d.trancheAmount ? "active" : "settled";
 }
 
+/** The phases a line goes through, for the progress bar of its card. */
+export const PHASES = ["Opened", "Accepted", "Released", "Repaid", "Closed"] as const;
+
+/**
+ * Index in PHASES of the last phase the line has reached. A line on chain is
+ * never "Closed" (closing burns it). With several tranches the line goes back
+ * from "Repaid" to "Released" at each new release.
+ */
+export function linePhase(d: LineDatum): number {
+  return { "awaiting-acceptance": 0, ready: 1, active: 2, settled: 3 }[lineState(d)];
+}
+
+/** What is owed on the current tranche (0 before any release). */
+export function owedNow(d: LineDatum): bigint {
+  return d.released === 0n ? 0n : d.trancheAmount - d.repaid;
+}
+
+/** Explorer page of an address, from the explorer's transaction URL prefix. */
+export function explorerAddressUrl(txBase: string, address: string): string | null {
+  if (!/\/tx\/?$/.test(txBase)) return null;
+  return `${txBase.replace(/\/tx\/?$/, "/address/")}${address}`;
+}
+
 export const STATE_LABEL: Record<LineState, string> = {
   "awaiting-acceptance": "Awaiting merchant acceptance",
   ready: "Collateral locked, nothing released",

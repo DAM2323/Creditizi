@@ -8,6 +8,10 @@ import {
   closeEndsEarly,
   shorten,
   describeError,
+  explorerAddressUrl,
+  linePhase,
+  owedNow,
+  PHASES,
   installmentOf,
   leavesDust,
   durationToMs,
@@ -256,5 +260,29 @@ describe("config and errors", () => {
     const refused = new Error("the ledger refused the transaction", { cause: { info: "OutputTooSmallUTxO" } });
     expect(describeError(refused)).toBe("the ledger refused the transaction Reason: OutputTooSmallUTxO");
     expect(describeError(new Error("boom", { cause: new Error("boom") }))).toBe("boom");
+  });
+});
+
+describe("card display helpers", () => {
+  it("maps each line state to its phase", () => {
+    expect(PHASES[linePhase(datum({ collateral: 0n, released: 0n }))]).toBe("Opened");
+    expect(PHASES[linePhase(datum({ released: 0n }))]).toBe("Accepted");
+    expect(PHASES[linePhase(datum({ released: 1n, repaid: 10n }))]).toBe("Released");
+    expect(PHASES[linePhase(datum({ released: 1n, repaid: 100_000_000n }))]).toBe("Repaid");
+  });
+
+  it("reports what is owed on the current tranche", () => {
+    expect(owedNow(datum({ released: 0n }))).toBe(0n);
+    expect(owedNow(datum({ released: 1n, repaid: 40_000_000n }))).toBe(60_000_000n);
+  });
+
+  it("builds explorer address links from the tx prefix", () => {
+    expect(explorerAddressUrl("https://preprod.cexplorer.io/tx/", "addr_test1x")).toBe(
+      "https://preprod.cexplorer.io/address/addr_test1x",
+    );
+    expect(explorerAddressUrl("https://preprod.cexplorer.io/tx", "addr_test1x")).toBe(
+      "https://preprod.cexplorer.io/address/addr_test1x",
+    );
+    expect(explorerAddressUrl("https://example.org/transaction?id=", "a")).toBeNull();
   });
 });
