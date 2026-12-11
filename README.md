@@ -119,6 +119,8 @@ Other commands: `line-accept`, `line-release`, `line-repay`, `line-close`, `line
 
 The live demo and the example configuration use the **Koios public tier** (`KOIOS_PUBLIC=true` / `VITE_KOIOS_PUBLIC=true`). It needs no API key but is rate limited and has no availability guarantee, so requests can fail under load. Retry after a few seconds. For anything beyond a demo, use your own Blockfrost or Koios key.
 
+From a web page the public tier is often not usable at all: in our tests its preflight answers carry CORS headers but its actual responses do not, so the browser blocks every call. The command line is not affected. The frontend probes Koios on load; when it cannot reach it, it says so, retries automatically (5, 10, 20, 40, then every 60 seconds) and offers a field to paste your own free Blockfrost preprod project id. That id is stored only in your browser (`localStorage`), never sent anywhere but Blockfrost, and is used only when the build has no provider key of its own.
+
 Any `VITE_*` value, including a provider key, is bundled into the page and visible to anyone who loads it. Use only preprod keys and never publish a build made with a private key.
 
 ## Preprod deployment
