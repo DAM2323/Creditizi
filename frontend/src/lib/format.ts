@@ -186,6 +186,32 @@ export function repaymentBounds(datum: LineDatum): RepaymentBounds {
   return { min: minRepayment(datum), max: datum.trancheAmount - datum.repaid };
 }
 
+/** One installment of the tranche, `floor(A / installments)` as in the validator. */
+export function installmentOf(datum: LineDatum): bigint {
+  return datum.trancheAmount / datum.installments;
+}
+
+/**
+ * The amount the Repay field suggests: one installment, or the exact balance
+ * when paying one installment would leave less than another installment owed
+ * (the last installment absorbs the rounding of `A / installments`).
+ */
+export function suggestedRepayment(datum: LineDatum): bigint {
+  const left = datum.trancheAmount - datum.repaid;
+  const step = installmentOf(datum);
+  return left - step < step ? left : step;
+}
+
+/**
+ * True when paying `amount` would leave a balance above 0 but below one
+ * installment: a remainder (down to 1 lovelace) that costs a whole extra
+ * transaction to clear. The validator accepts it; the app does not offer it.
+ */
+export function leavesDust(datum: LineDatum, amount: bigint): boolean {
+  const rest = datum.trancheAmount - datum.repaid - amount;
+  return rest > 0n && rest < installmentOf(datum);
+}
+
 /** How a repayment is split: fee to the treasury, rest to the supplier. */
 export function repaymentSplit(datum: LineDatum, amount: bigint) {
   const fee = feeOf(amount, datum.feeBps);
@@ -199,6 +225,13 @@ export function repaymentError(datum: LineDatum, amount: bigint): string | null 
   if (max <= 0n) return "The current tranche is fully repaid";
   if (amount < min) return `Minimum repayment is ${formatAsset(min, assetUnitOf(datum))}`;
   if (amount > max) return `At most ${formatAsset(max, assetUnitOf(datum))} is still owed`;
+  if (leavesDust(datum, amount)) {
+    const unit = assetUnitOf(datum);
+    return (
+      `This would leave ${formatAsset(max - amount, unit)} owed, less than one installment. ` +
+      `Pay the full balance of ${formatAsset(max, unit)} instead`
+    );
+  }
   return null;
 }
 
@@ -263,7 +296,12 @@ export function depositOf(d: LineDatum): bigint | undefined {
 
 /** Turn any thrown value into a short readable message. */
 export function describeError(e: unknown): string {
-  if (e instanceof Error) return e.message;
+  if (e instanceof Error) {
+    // Mesh keeps the wallet's or node's own reason (e.g. which ledger rule
+    // failed) in `cause`; show it, or the message alone says too little.
+    const cause = e.cause === undefined ? "" : describeError(e.cause);
+    return cause && cause !== "Unknown error" && !e.message.includes(cause) ? `${e.message} Reason: ${cause}` : e.message;
+  }
   if (typeof e === "string") return e;
   if (typeof e === "object" && e !== null) {
     const o = e as { info?: unknown; message?: unknown; code?: unknown };

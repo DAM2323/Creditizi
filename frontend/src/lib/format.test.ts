@@ -7,6 +7,8 @@ import {
   canCloseWithReceipt,
   shorten,
   describeError,
+  installmentOf,
+  leavesDust,
   durationToMs,
   explorerTxUrl,
   formatAsset,
@@ -19,6 +21,7 @@ import {
   repaymentBounds,
   repaymentError,
   repaymentSplit,
+  suggestedRepayment,
   scheduleStatus,
 } from "./format";
 import { parseConfig } from "./config";
@@ -122,6 +125,58 @@ describe("repayment", () => {
     expect(repaymentError(datum(), 200_000_000n)).toMatch(/At most/);
     expect(repaymentError(datum({ released: 0n }), 1n)).toMatch(/released/);
   });
+
+  // Found on preprod: 100 tADA in 3 installments, the default 33.333333 paid
+  // three times left 1 lovelace owed.
+  it("never suggests an amount that leaves dust", () => {
+    const d = datum({ trancheAmount: 100_000_000n, installments: 3n });
+    expect(installmentOf(d)).toBe(33_333_333n);
+    let repaid = 0n;
+    const paid: bigint[] = [];
+    while (repaid < d.trancheAmount) {
+      const next = suggestedRepayment({ ...d, repaid });
+      expect(repaymentError({ ...d, repaid }, next)).toBeNull();
+      paid.push(next);
+      repaid += next;
+    }
+    expect(paid).toEqual([33_333_333n, 33_333_333n, 33_333_334n]);
+    expect(repaid).toBe(d.trancheAmount);
+  });
+
+  it("suggests the exact balance when it is below one installment", () => {
+    expect(suggestedRepayment(datum({ repaid: 99_999_999n }))).toBe(1n);
+    expect(repaymentError(datum({ repaid: 99_999_999n }), 1n)).toBeNull();
+    expect(suggestedRepayment(datum({ repaid: 50_000_000n }))).toBe(50_000_000n);
+  });
+
+  it("refuses a payment that leaves less than one installment owed", () => {
+    const d = datum({ repaid: 33_333_333n * 2n });
+    expect(leavesDust(d, 33_333_333n)).toBe(true);
+    expect(repaymentError(d, 33_333_333n)).toMatch(/would leave 0\.000001 tADA owed.*full balance of 33\.333334 tADA/);
+    expect(leavesDust(d, 33_333_334n)).toBe(false);
+    expect(leavesDust(datum(), 50_000_000n)).toBe(false);
+    expect(leavesDust(datum(), 80_000_000n)).toBe(true);
+    expect(repaymentError(datum(), 80_000_000n)).toMatch(/full balance/);
+  });
+
+  it("works for any split of the tranche", () => {
+    for (const [a, m] of [[100_000_000n, 3n], [10n, 3n], [7n, 7n], [1_000_001n, 6n], [99n, 10n]] as const) {
+      const d = datum({ trancheAmount: a, installments: m });
+      let repaid = 0n;
+      let steps = 0n;
+      while (repaid < a) {
+        const next = suggestedRepayment({ ...d, repaid });
+        expect(repaymentError({ ...d, repaid }, next)).toBeNull();
+        repaid += next;
+        steps += 1n;
+      }
+      expect(repaid).toBe(a);
+      // Exactly m payments when the rounding remainder is below one
+      // installment (A >= m^2); one more otherwise, never a dust payment.
+      if (a >= m * m) expect(steps).toBe(m);
+      else expect(steps).toBe(m + (a % m) / (a / m));
+    }
+  });
 });
 
 describe("line state and actions", () => {
@@ -177,5 +232,9 @@ describe("config and errors", () => {
     expect(describeError(new Error("boom"))).toBe("boom");
     expect(describeError({ info: "wallet refused" })).toBe("wallet refused");
     expect(describeError(42)).toBe("Unknown error");
+    // Mesh's submit error keeps the node's reason in `cause`.
+    const refused = new Error("the ledger refused the transaction", { cause: { info: "OutputTooSmallUTxO" } });
+    expect(describeError(refused)).toBe("the ledger refused the transaction Reason: OutputTooSmallUTxO");
+    expect(describeError(new Error("boom", { cause: new Error("boom") }))).toBe("boom");
   });
 });

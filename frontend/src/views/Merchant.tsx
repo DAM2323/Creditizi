@@ -9,9 +9,11 @@ import {
   formatAsset,
   formatBps,
   parseAmount,
+  leavesDust,
   repaymentBounds,
   repaymentError,
   repaymentSplit,
+  suggestedRepayment,
   formatQuantity,
 } from "../lib/format";
 import { useApp } from "../state";
@@ -27,7 +29,8 @@ function MerchantLine({ view }: { view: LineView }) {
 
   let amount: bigint | null = null;
   let amountProblem: string | null = null;
-  const text = amountText.trim() === "" ? formatQuantity(bounds.min) : amountText;
+  const suggested = suggestedRepayment(d);
+  const text = amountText.trim() === "" ? formatQuantity(suggested) : amountText;
   try {
     amount = parseAmount(text);
     amountProblem = repaymentError(d, amount);
@@ -60,7 +63,7 @@ function MerchantLine({ view }: { view: LineView }) {
                 Repay ({formatAsset(bounds.min, unit)} minimum, {formatAsset(bounds.max, unit)} owed)
                 <input
                   value={amountText}
-                  placeholder={formatQuantity(bounds.min)}
+                  placeholder={formatQuantity(suggested)}
                   onChange={(e) => setAmountText(e.target.value)}
                   inputMode="decimal"
                 />
@@ -72,6 +75,11 @@ function MerchantLine({ view }: { view: LineView }) {
                 </p>
               )}
               {amountProblem && <p className="bad">{amountProblem}</p>}
+              {amount !== null && leavesDust(d, amount) && (
+                <button className="secondary" onClick={() => setAmountText(formatQuantity(bounds.max))}>
+                  Pay the full balance ({formatAsset(bounds.max, unit)})
+                </button>
+              )}
               <button
                 disabled={busy !== null || amount === null || amountProblem !== null}
                 onClick={() => amount !== null && void run("Repay", (c) => c.repay(view, amount!))}
