@@ -20,7 +20,7 @@ import {
   shorten,
 } from "../lib/format";
 import { useApp } from "../state";
-import { LineCard, SettingsBanner } from "./shared";
+import { AddressLink, LineCard, SettingsBanner } from "./shared";
 
 type Unit = "minutes" | "hours" | "days";
 
@@ -185,7 +185,8 @@ function OpenForm() {
       {tierError && <p className="bad">Could not read the merchant's receipts: {tierError}</p>}
       {params && (
         <p className="muted">
-          Frozen at open from Settings: fee {formatBps(params.feeBps)}, treasury {params.treasury}.
+          Frozen at open from Settings: fee {formatBps(params.feeBps)}, treasury{" "}
+          <AddressLink address={params.treasury} />.
         </p>
       )}
       {parsed.ok ? (
@@ -239,6 +240,7 @@ function SupplierLine({ view }: { view: LineView }) {
   return (
     <LineCard view={view}>
       <button
+        className={block === null ? "" : "secondary"}
         disabled={busy !== null || block !== null}
         title={block ?? "Release the next tranche to the merchant"}
         onClick={() => void run("Release tranche", async (c) => (await c.release(view)).built)}
@@ -246,7 +248,7 @@ function SupplierLine({ view }: { view: LineView }) {
         Release next tranche
       </button>
       <button
-        className="danger"
+        className={status.inDefault ? "danger" : "secondary"}
         disabled={busy !== null || !status.inDefault}
         title={status.inDefault ? "Claim collateral up to what is owed" : "The merchant is on schedule"}
         onClick={() => void run("Claim on default", (c) => c.claim(view))}
@@ -268,10 +270,31 @@ function SupplierLine({ view }: { view: LineView }) {
 
 export function SupplierView() {
   const { wallet, lines, loading, refresh } = useApp();
-  if (!wallet) return <p className="muted">Connect a wallet to open lines and see yours.</p>;
+  if (!wallet) {
+    return (
+      <section className="panel empty">
+        <h3>Connect the supplier account</h3>
+        <p className="muted">
+          Connect the wallet that will lend. You open lines to a merchant's address, release tranches and receive the
+          repayments here.
+        </p>
+      </section>
+    );
+  }
   const mine = lines.filter((l) => l.datum.supplier === wallet.keyHash);
+  const asMerchant = lines.filter((l) => l.datum.merchant === wallet.keyHash).length;
   return (
     <>
+      <p className="whoami">
+        Connected as <strong>{wallet.name}</strong> <AddressLink address={wallet.address} head={12} tail={6} />, acting
+        as <strong>supplier</strong>.
+      </p>
+      {asMerchant > 0 && (
+        <div className="banner" role="note">
+          This account is the merchant of {asMerchant} line{asMerchant === 1 ? "" : "s"}. Open the Merchant tab to act on{" "}
+          {asMerchant === 1 ? "it" : "them"}.
+        </div>
+      )}
       <SettingsBanner />
       <OpenForm />
       <section>
@@ -281,7 +304,13 @@ export function SupplierView() {
             {loading ? "Loading..." : "Refresh"}
           </button>
         </div>
-        {mine.length === 0 && !loading && <p className="muted">No lines yet.</p>}
+        {loading && mine.length === 0 && <p className="muted">Reading lines from the chain...</p>}
+        {mine.length === 0 && !loading && (
+          <div className="empty">
+            <p>No lines opened from this wallet yet.</p>
+            <p className="muted">Use the form above. The merchant then accepts the line from their own account.</p>
+          </div>
+        )}
         {mine.map((l) => (
           <SupplierLine key={l.datum.lineId} view={l} />
         ))}

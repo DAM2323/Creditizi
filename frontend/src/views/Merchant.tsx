@@ -19,7 +19,7 @@ import {
   formatQuantity,
 } from "../lib/format";
 import { useApp } from "../state";
-import { LineCard, SettingsBanner } from "./shared";
+import { AddressLink, LineCard, SettingsBanner } from "./shared";
 
 function MerchantLine({ view }: { view: LineView }) {
   const { run, busy } = useApp();
@@ -102,7 +102,7 @@ function MerchantLine({ view }: { view: LineView }) {
             <p className="muted">{receiptBlocker(d)}</p>
           )}
           <button
-            className={canCloseWithReceipt(d) && withReceipt ? "" : "secondary"}
+            className={canClose(d) && d.released > 0n ? "" : "secondary"}
             disabled={busy !== null || !canClose(d)}
             title={canClose(d) ? "Close and take back everything in the line" : "Repay every released tranche first"}
             onClick={() =>
@@ -171,10 +171,30 @@ function MyReceipts({ keyHash }: { keyHash: string }) {
 
 export function MerchantView() {
   const { wallet, lines, loading, refresh } = useApp();
-  if (!wallet) return <p className="muted">Connect a wallet to see the lines offered to you.</p>;
+  if (!wallet) {
+    return (
+      <section className="panel empty">
+        <h3>Connect the merchant account</h3>
+        <p className="muted">
+          Connect the wallet whose address the supplier used when opening the line. Its lines and receipts appear here.
+        </p>
+      </section>
+    );
+  }
   const mine = lines.filter((l) => l.datum.merchant === wallet.keyHash);
+  const asSupplier = lines.filter((l) => l.datum.supplier === wallet.keyHash).length;
   return (
     <>
+      <p className="whoami">
+        Connected as <strong>{wallet.name}</strong> <AddressLink address={wallet.address} head={12} tail={6} />, acting
+        as <strong>merchant</strong>.
+      </p>
+      {asSupplier > 0 && (
+        <div className="banner" role="note">
+          This account is the supplier of {asSupplier} line{asSupplier === 1 ? "" : "s"}. Open the Supplier tab to act on{" "}
+          {asSupplier === 1 ? "it" : "them"}.
+        </div>
+      )}
       <SettingsBanner />
       <section>
         <div className="row">
@@ -183,7 +203,16 @@ export function MerchantView() {
             {loading ? "Loading..." : "Refresh"}
           </button>
         </div>
-        {mine.length === 0 && !loading && <p className="muted">No lines offered to this wallet.</p>}
+        {loading && mine.length === 0 && <p className="muted">Reading lines from the chain...</p>}
+        {mine.length === 0 && !loading && (
+          <div className="empty">
+            <p>No lines offered to this wallet.</p>
+            <p className="muted">
+              A supplier opens a line to a merchant address. If you expected one, check that the wallet is on the
+              merchant account the supplier used, then press Refresh.
+            </p>
+          </div>
+        )}
         {mine.map((l) => (
           <MerchantLine key={l.datum.lineId} view={l} />
         ))}
