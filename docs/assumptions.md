@@ -20,7 +20,7 @@ What the protocol does **not** earn from:
 | Parameter | Value | Type |
 |---|---|---|
 | Fee range accepted when deploying Settings | 0 to 1000 bps (0% to 10%) | [C] (off-chain check in the Settings builder) |
-| Fee used in the preprod rehearsal | 50 bps (0.5%) | [C] (Settings datum on preprod) |
+| Fee of the preprod deployment | 50 bps (0.5%) | [C] (Settings datum on preprod) |
 | Minimum collateral ratio | 40% of one tranche | [C] (validator) |
 | Supplier maximum loss per line | `tranche - collateral` | [C] (one tranche outstanding at a time) |
 | Tranches per line | 1 to 24 | [C] (validator) |
@@ -31,7 +31,7 @@ All inputs below are assumptions chosen to show how the formula works.
 
 | Input | Value | Type |
 |---|---|---|
-| Fee on repayments | 50 bps | [A] (same as the rehearsal) |
+| Fee on repayments | 50 bps | [A] (same as the preprod deployment) |
 | Average tranche | 1,000 USD equivalent, in a stablecoin native token | [A] |
 | Tranches released per line per year | 12 (monthly restocking) | [A] |
 | Active lines in year 1 | 500 | [A] |

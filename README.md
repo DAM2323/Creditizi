@@ -78,7 +78,7 @@ Create `frontend/.env.local` (gitignored) with:
 ```
 VITE_CARDANO_NETWORK=preprod
 VITE_KOIOS_PUBLIC=true
-VITE_SETTINGS_POLICY_ID=7aa279694b7523c327121cb1fdba58ede128321ee002d527faf047a2
+VITE_SETTINGS_POLICY_ID=2ea27fd798ad03854487dc23172b8f78417c7aad90e7499a8672ddba
 VITE_SETTINGS_TOKEN_NAME=73657474696e6773
 ```
 
@@ -121,30 +121,41 @@ The live demo and the example configuration use the **Koios public tier** (`KOIO
 
 Any `VITE_*` value, including a provider key, is bundled into the page and visible to anyone who loads it. Use only preprod keys and never publish a build made with a private key.
 
-## Preprod deployment (provisional)
+## Preprod deployment
 
-These addresses come from a **rehearsal** deployment on preprod. They are **provisional** and will be replaced by the final deployment. The rehearsal predates Layer 2 history tiers: the current validator has a different script hash, so these addresses change on the next deployment.
+Final deployment on preprod. The `credit_line` script is the validator built from this repository, applied to the Settings reference below; its hash is the policy ID in the table.
 
 | Item | Value |
 |---|---|
-| `credit_line` script address | `addr_test1wrkdhccrnlgkuxe8pg45a0luvn7vjc86550adr7dpx4q5rqwq7ya0` |
-| Line token policy ID (same as the script hash) | `ecdbe3039fd16e1b270a2b4ebffc64fcc960faa51fd68fcd09aa0a0c` |
-| Settings policy ID | `7aa279694b7523c327121cb1fdba58ede128321ee002d527faf047a2` |
+| `credit_line` script address | `addr_test1wpzde49muc538aywamdvrqznyu0htn8jm4q7vmg04qjcftgctvzwx` |
+| Line and receipt token policy ID (same as the script hash) | `44dcd4bbe62913f48eeedac18053271f75ccf2dd41e66d0fa82584ad` |
+| Settings policy ID | `2ea27fd798ad03854487dc23172b8f78417c7aad90e7499a8672ddba` |
 | Settings token name | `73657474696e6773` (`settings`) |
-| Settings address | `addr_test1wpa2y7tffd6j8se8zgwtrld6trk7z2pjrmsq94f8ltcy0gsp7nlg8` |
+| Settings address | `addr_test1wqh2yl7hnzks8p2yslwzx9et3auyzlr64kgwwjv6seedmwsmm6clx` |
 | Protocol fee | 50 bps on every repayment |
+| Treasury | `addr_test1qz3s3wecn9rns82qq8exgtpw4eplzevwm4n8wvc5leevj26l4wh2re4dlhp6vwudthy0f8qfqrejhcnh4q2nawgjqjjqnkjq38` |
 
-Rehearsal of a full line lifecycle (open, accept, release, two repayments, close), all confirmed on preprod:
+**The treasury is a throwaway preprod wallet** controlled by the team for this demo. The same wallet controls the Settings instance (the trusted administrator) and acted as the supplier in the rehearsal below. It holds only test ada and would be replaced by a dedicated treasury and administrator on any real network.
+
+Rehearsal of the full lifecycle on the final deployment, every transaction confirmed on preprod:
 
 | Step | Transaction |
 |---|---|
-| Settings deployment | [`59d0a4ae...7069074e`](https://preprod.cexplorer.io/tx/59d0a4ae60bb7a207e5d9ead10562a35b73878be5348caf3395df5487069074e) |
-| Open | [`22bd623e...ba1b443f`](https://preprod.cexplorer.io/tx/22bd623e5fd1b89b24db74a5c77471e6f17f22619ee307468e196913ba1b443f) |
-| Accept | [`3173367e...370894e7`](https://preprod.cexplorer.io/tx/3173367e9c96d3480b5c802eed9b0328775bf4dacd68bc5ad04bf5bb370894e7) |
-| Release | [`adb0045e...a2bb30a7`](https://preprod.cexplorer.io/tx/adb0045ef8943edbfca5dea2e320cb712ad4d835d65d160e698bdee6a2bb30a7) |
-| Repay 1 | [`48105562...e9e7efdc`](https://preprod.cexplorer.io/tx/481055627a29c3da6f068ead65df0e68e5f14a236bb160cb3466c9b9e9e7efdc) |
-| Repay 2 | [`19f8e756...d3600479`](https://preprod.cexplorer.io/tx/19f8e7569c4a26ca7a726cc1fb4329d4b1c7fb32624250f70cc18fa3d3600479) |
-| Close | [`4c45ae7c...88af887f`](https://preprod.cexplorer.io/tx/4c45ae7ce2b6e9e87b02e1ff9e2daead3a0c9623e42c2d5c3d7a508088af887f) |
+| Settings deployment (50 bps, treasury: deployer wallet) | [`3aad0c36...753cd55c`](https://preprod.cexplorer.io/tx/3aad0c36717fbe91154703744c9bdbcd5d2ddffb72203624d2796ad5753cd55c) |
+| Line A: open (100 tADA tranche, 1 tranche, 50% collateral) | [`56c5e3ab...b3ec79f3`](https://preprod.cexplorer.io/tx/56c5e3ab20dd9614638fa99067990a2f021d57151cac92f575e6c288b3ec79f3) |
+| Line A: accept | [`0d917d9b...a11a36dd`](https://preprod.cexplorer.io/tx/0d917d9bebcccf2dab45f0a5ab2f191199d70bc7dd4ba0258a1fbe8ea11a36dd) |
+| Line A: release | [`f3d5ff23...8c5fffa4`](https://preprod.cexplorer.io/tx/f3d5ff2314792653909df241b05f62415122feabfa7beb68ac93abb68c5fffa4) |
+| Line A: repay 1 (50 tADA) | [`cabebd00...38f315db`](https://preprod.cexplorer.io/tx/cabebd008a0d3d25de6c3472425d9ce47792a7998306cddcb26c177438f315db) |
+| Line A: repay 2 (50 tADA) | [`104fbaaa...36c3c9f6`](https://preprod.cexplorer.io/tx/104fbaaa130d7bbf3f96f99933db564be2e41952c37944f9cca27d5136c3c9f6) |
+| Line A: close with receipt (burns the line token, mints the receipt) | [`327f2150...91b113a2`](https://preprod.cexplorer.io/tx/327f2150aa0b443121b6817dd95edfb9e7d5416566aed261ace0d7e391b113a2) |
+| Line B: open (same terms) | [`3e3c4333...0ed63d94`](https://preprod.cexplorer.io/tx/3e3c4333080bac6e116b89cc6596e59c2491884ccccb006897b5fe290ed63d94) |
+| Line B: accept | [`4f01f8d2...96db35b5`](https://preprod.cexplorer.io/tx/4f01f8d2bb0a207fd4fa1a12d64b84b2340ccc85758ed7adb81953ac96db35b5) |
+| Line B: release | [`eb7a9976...e7f2b6e5`](https://preprod.cexplorer.io/tx/eb7a997621181450a09b424d4198715d2c8ef2d59f59566f9a7e157de7f2b6e5) |
+| Line B: repay 1 | [`b39d12b6...07b5c0cd`](https://preprod.cexplorer.io/tx/b39d12b66f155da3a9e8de137ba4573489faecc2bc6c9a67457d1c0107b5c0cd) |
+| Line B: repay 2 | [`72584f1f...faa8920a`](https://preprod.cexplorer.io/tx/72584f1fbd252aec0d01eb4f28d7e5141a1ce67c6fd4ceab0b218369faa8920a) |
+| Line B: plain close (no receipt) | [`136df1ec...93db4f72`](https://preprod.cexplorer.io/tx/136df1ec67ed4a78e72a3f186e48c0af1b195b8088a38b510a9ea75393db4f72) |
+| Line C: open at 45% collateral, using line A's receipt as reference input | [`3d4f9ab4...be4191b3`](https://preprod.cexplorer.io/tx/3d4f9ab47634504420c3fb269c982181055fe3c70e0dde414b650237be4191b3) |
+| Line C: cancel | [`97f1a14a...e10ddd12`](https://preprod.cexplorer.io/tx/97f1a14a9d8d3867ca634fbc78888efd310b00919c59826ca8dcc35de10ddd12) |
 
 ## Repository layout
 
