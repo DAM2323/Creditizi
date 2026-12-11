@@ -6,8 +6,29 @@ use contracts_library/vesting/linear
 /// Basis points denominator.
 pub const bps_base = 10000
 
-/// Hard collateral floor (40%), enforced whatever Settings say.
+/// Hard collateral floor (40%), enforced whatever Settings or history say.
 pub const collateral_floor_bps = 4000
+
+/// Minimum collateral of a merchant with no valid receipt (50%).
+pub const tier0_min_bps = 5000
+
+/// Minimum collateral with 1 or 2 distinct valid receipts (45%).
+pub const tier1_min_bps = 4500
+
+/// Distinct receipts needed for the top tier; receipts beyond it are ignored.
+pub const max_counted_receipts = 3
+
+/// Minimum `collateral_bps` at Open for a merchant with `receipts` distinct
+/// valid receipts. History only lowers the minimum and never below the floor.
+pub fn tier_min_bps(receipts: Int) -> Int {
+  if receipts >= max_counted_receipts {
+    collateral_floor_bps
+  } else if receipts >= 1 {
+    tier1_min_bps
+  } else {
+    tier0_min_bps
+  }
+}
 
 /// Required collateral: ceil(amount * collateral_bps / 10000).
 pub fn required_collateral(amount: Int, collateral_bps: Int) -> Int {

@@ -1,5 +1,5 @@
 //// Creditizi core types: protocol settings, line datum and redeemers.
-//// See docs/design.md sections 3.1 to 3.3.
+//// See docs/design.md sections 3.1 to 3.3 and 8.
 
 use aiken/crypto.{VerificationKeyHash}
 use cardano/address.{Address}
@@ -60,10 +60,29 @@ pub type LineDatum {
   deposit: Int,
 }
 
-/// Mint redeemer for the line token.
+/// Inline datum of a receipt of completion (Layer 2 history tiers). A receipt
+/// UTxO sits at the credit_line address, holds only ada and one receipt token
+/// and can never be spent. Field order is part of the off-chain ABI.
+pub type ReceiptDatum {
+  /// Line token name of the completed line.
+  line_id: ByteArray,
+  merchant: VerificationKeyHash,
+  supplier: VerificationKeyHash,
+  /// "" for ada.
+  asset_policy: PolicyId,
+  asset_name: AssetName,
+  /// Total credit of the line: tranche_amount * tranche_count.
+  volume: Int,
+}
+
+/// Mint redeemer of the credit_line policy (line tokens and receipts).
 pub type MintAction {
+  /// Mint one line token named after the spent seed.
   Open { seed: OutputReference }
+  /// Burn one line token (Close, Claim, Cancel).
   Burn
+  /// Burn one line token and mint its receipt (CloseWithReceipt).
+  MintReceipt
 }
 
 /// Spend redeemer for a line UTxO.
@@ -74,4 +93,6 @@ pub type SpendAction {
   Close
   Claim
   Cancel
+  /// Close a fully completed line and mint its receipt of completion.
+  CloseWithReceipt
 }

@@ -10,7 +10,7 @@ import {
   waitForTx,
 } from "./node.js";
 import { hasBundledBlueprint } from "./contract.js";
-import { CreditLineContract, type LineView } from "./creditLine.js";
+import { CreditLineContract, type LineView, tierMinBps } from "./creditLine.js";
 import { CreditSettings, launchCreditSettings } from "./creditSettings.js";
 
 // Credit line commands of the CLI (see cli.ts). Configuration comes from
@@ -28,6 +28,8 @@ export const CREDIT_COMMANDS = [
   "line-repay",
   "line-close",
   "line-claim",
+  "line-close-receipt",
+  "receipts",
 ] as const;
 
 export const CREDIT_USAGE = `Credit line commands (env: MNEMONIC, BLOCKFROST_PROJECT_ID or KOIOS_API_KEY, CARDANO_NETWORK):
@@ -35,7 +37,11 @@ export const CREDIT_USAGE = `Credit line commands (env: MNEMONIC, BLOCKFROST_PRO
   line-open <merchantAddress> <trancheLovelace> <trancheCount> <termMs> <installments> <collateralBps>
   line-show [lineId]
   line-accept | line-cancel | line-release | line-close | line-claim <lineId>
-  line-repay <lineId> <amount>`;
+  line-close-receipt <lineId>   close a completed line and mint its receipt
+  line-repay <lineId> <amount>
+  receipts <merchantAddress> [trancheLovelace]   list the merchant's valid receipts and its collateral tier
+Collateral tiers for line-open: 5000 bps with no receipt, 4500 with 1 or 2, 4000 with 3 or more
+(receipts are found and attached automatically).`;
 
 function requireEnv(): GiftCardEnv {
   if (!hasBundledBlueprint()) {
@@ -122,7 +128,8 @@ export async function runCreditCommand(command: string, args: string[]): Promise
         installments: Number(installments),
         collateralBps: Number(bps),
       });
-      await submit(`Line opened, id ${opened.lineId}`, opened.built);
+      const used = opened.receipts.length === 0 ? "" : `, ${opened.receipts.length} receipt(s) attached`;
+      await submit(`Line opened, id ${opened.lineId}${used}`, opened.built);
       return;
     }
     case "line-show": {
@@ -141,6 +148,21 @@ export async function runCreditCommand(command: string, args: string[]): Promise
       return submit("Repaid", await contract.repay(await lineOf(args[0]), BigInt(args[1])));
     case "line-close":
       return submit("Closed", await contract.close(await lineOf(args[0])));
+    case "line-close-receipt":
+      return submit("Closed with receipt", await contract.closeWithReceipt(await lineOf(args[0])));
+    case "receipts": {
+      if (args[0] === undefined) throw new Error(CREDIT_USAGE);
+      // A receipt only counts on-chain when its volume covers the new tranche.
+      const tranche = args[1] === undefined ? undefined : BigInt(args[1]);
+      const found = await contract.listReceipts({ merchant: args[0], ...(tranche === undefined ? {} : { minVolume: tranche }) });
+      const counted = Math.min(found.length, 3);
+      const scope = tranche === undefined ? "any tranche up to the smallest receipt volume" : `a tranche of ${tranche} lovelace`;
+      console.log(`${found.length} valid receipt(s) (ada lines); minimum collateral for ${scope}: ${tierMinBps(counted)} bps`);
+      for (const r of found) {
+        console.log(`  line ${r.lineId}\n    supplier ${r.supplier}, volume ${r.datum.volume}, asset ${r.assetUnit}`);
+      }
+      return;
+    }
     case "line-claim":
       return submit("Claimed", await contract.claim(await lineOf(args[0])));
     default:

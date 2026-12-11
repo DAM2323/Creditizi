@@ -13,15 +13,17 @@ use cardano/address.{
   Address, Credential, Inline, Pointer, Script, VerificationKey,
 }
 use cardano/assets.{AssetName, Assets, PolicyId}
-use cardano/transaction.{InlineDatum, Output, OutputReference, Transaction}
+use cardano/transaction.{
+  InlineDatum, Input, Output, OutputReference, Transaction,
+}
 use creditizi/schedule.{
-  collateral_floor_bps, fee_of, min_repayment, required_collateral,
-  required_repaid,
+  collateral_floor_bps, fee_of, max_counted_receipts, min_repayment,
+  required_collateral, required_repaid, tier_min_bps,
 }
 use creditizi/settings.{read_params}
 use creditizi/types.{
-  Accept, Burn, Cancel, Claim, Close, LineDatum, MintAction, Open, Release,
-  Repay, SpendAction,
+  Accept, Burn, Cancel, Claim, Close, CloseWithReceipt, LineDatum, MintAction,
+  MintReceipt, Open, ReceiptDatum, Release, Repay, SpendAction,
 }
 
 /// Maximum width of the Release validity range (1 hour).
@@ -33,6 +35,11 @@ pub const max_tranche_count = 24
 pub const max_installments = 12
 
 pub const max_fee_bps = 1000
+
+/// Domain separator of receipt token names ("creditizi.receipt"). Line token
+/// names hash CBOR, which never starts with this prefix, so the two name
+/// spaces cannot meet without a blake2b_256 collision.
+pub const receipt_prefix = "creditizi.receipt"
 
 // ------------------------------- HANDLERS -------------------------------------
 
@@ -48,13 +55,21 @@ pub fn validate_mint(
     Open { seed } ->
       validate_open(seed, policy_id, tx, settings_policy, settings_token_name)
     // Burning is only possible by spending the line UTxO that holds the
-    // token, and the spend handler authorizes it. Here: exactly one token.
-    Burn -> {
-      expect [Pair(_, quantity)] = dict.to_pairs(
-        assets.tokens(tx.mint, policy_id),
+    // token, and the spend handler authorizes it. Here: the single line input
+    // of the transaction burns exactly its own line token, so a receipt
+    // (whose datum is not a LineDatum) is never burned.
+    Burn ->
+      dict.to_pairs(assets.tokens(tx.mint, policy_id)) == [
+        Pair(spent_line_id(tx, policy_id), -1),
+      ]
+    // Receipt of completion: the single line input of the transaction burns
+    // its token and exactly one receipt named after that line is minted. The
+    // spend handler of that input accepts this mint only under
+    // CloseWithReceipt, where it checks completion and the receipt output.
+    MintReceipt ->
+      dict.to_pairs(assets.tokens(tx.mint, policy_id)) == receipt_mint(
+        spent_line_id(tx, policy_id),
       )
-      quantity == -1
-    }
   }
 }
 
@@ -189,6 +204,28 @@ pub fn validate_spend(
         ),
       }
 
+    // Optional Close of a fully completed line that also mints its receipt.
+    // Same signer, preconditions and payouts as Close; the line token is
+    // burned and exactly one receipt token is minted into one receipt output.
+    // The receipt output carries a ReceiptDatum, not the `line_id` tag, and
+    // sits at the script address, so it can never count as a payout.
+    CloseWithReceipt -> and {
+        signed_by(tx, d.merchant),
+        d.collateral > 0,
+        d.released == d.tranche_count,
+        d.repaid == d.tranche_amount,
+        own_mint == receipt_mint(d.line_id),
+        pays_both(
+          tx,
+          d,
+          d.supplier_address,
+          deposit,
+          d.merchant_address,
+          after_deposit,
+        ),
+        mints_receipt_output(tx, own_output, own_hash, d),
+      }
+
     Claim -> {
       // The lower bound guarantees the transaction is after `now`.
       expect Finite(now) = tx.validity_range.lower_bound.bound_type
@@ -273,12 +310,157 @@ fn validate_open(
     d.deposit >= 0,
     d.deposit == assets.lovelace_of(line_output.value),
     signed_by(tx, d.supplier),
+    // History tier: distinct valid receipts may lower the minimum from 50%
+    // to 45% or 40%, never below the floor checked in datum_well_formed.
+    d.collateral_bps >= tier_min_bps(
+      count_receipts(tx.reference_inputs, policy_id, d, [], 0),
+    ),
   }
 }
 
 /// Line token name: blake2b_256 of the CBOR encoded seed reference.
 pub fn line_id_of(seed: OutputReference) -> ByteArray {
   blake2b_256(cbor.serialise(seed))
+}
+
+// ------------------------------- RECEIPTS -------------------------------------
+
+/// Line id of the single `credit_line` input of the transaction. Fails unless
+/// there is exactly one such input, its own-policy tokens are exactly one unit
+/// of one name, and its inline datum is a LineDatum naming that token. A
+/// receipt UTxO also holds one own-policy token but has a ReceiptDatum, so it
+/// never qualifies.
+fn spent_line_id(tx: Transaction, policy_id: PolicyId) -> ByteArray {
+  expect [line_input] = list.filter(
+    tx.inputs,
+    fn(input) { input.output.address.payment_credential == Script(policy_id) },
+  )
+  expect [Pair(line_id, 1)] = dict.to_pairs(
+    assets.tokens(line_input.output.value, policy_id),
+  )
+  expect InlineDatum(raw) = line_input.output.datum
+  expect d: LineDatum = raw
+  expect d.line_id == line_id
+  line_id
+}
+
+/// Receipt token name of a line: blake2b_256(receipt_prefix ++ line_id).
+pub fn receipt_name_of(line_id: ByteArray) -> AssetName {
+  blake2b_256(bytearray.concat(receipt_prefix, line_id))
+}
+
+/// The own-policy mint of CloseWithReceipt, sorted as `dict.to_pairs` returns
+/// it: the line token burned and its receipt minted, nothing else.
+fn receipt_mint(line_id: ByteArray) -> Pairs<AssetName, Int> {
+  dict.empty
+    |> dict.insert(line_id, -1)
+    |> dict.insert(receipt_name_of(line_id), 1)
+    |> dict.to_pairs
+}
+
+/// The receipt token sits in exactly one output, at the spent line address
+/// (script credential, no stake credential), holding only ada and that token,
+/// with no reference script and exactly the expected inline ReceiptDatum.
+fn mints_receipt_output(
+  tx: Transaction,
+  line_input: Output,
+  own_hash: PolicyId,
+  d: LineDatum,
+) -> Bool {
+  let name = receipt_name_of(d.line_id)
+  expect [output] = list.filter(
+    tx.outputs,
+    fn(output) { assets.quantity_of(output.value, own_hash, name) != 0 },
+  )
+  expect InlineDatum(raw) = output.datum
+  let expected: Data = ReceiptDatum {
+    line_id: d.line_id,
+    merchant: d.merchant,
+    supplier: d.supplier,
+    asset_policy: d.asset_policy,
+    asset_name: d.asset_name,
+    volume: d.tranche_amount * d.tranche_count,
+  }
+  and {
+    output.address == line_input.address,
+    output.address == Address {
+      payment_credential: Script(own_hash),
+      stake_credential: None,
+    },
+    output.reference_script == None,
+    assets.without_lovelace(output.value) == assets.from_asset(
+      own_hash,
+      name,
+      1,
+    ),
+    // Data equality compares every field (and rejects extra fields).
+    raw == expected,
+  }
+}
+
+/// Distinct valid receipts among the reference inputs, counting each
+/// `line_id` once and stopping at `max_counted_receipts`.
+fn count_receipts(
+  refs: List<Input>,
+  own_hash: PolicyId,
+  d: LineDatum,
+  seen: List<ByteArray>,
+  count: Int,
+) -> Int {
+  if count >= max_counted_receipts {
+    count
+  } else {
+    when refs is {
+      [] -> count
+      [input, ..rest] ->
+        when receipt_line_id(input.output, own_hash, d) is {
+          Some(id) ->
+            if list.has(seen, id) {
+              count_receipts(rest, own_hash, d, seen, count)
+            } else {
+              count_receipts(rest, own_hash, d, [id, ..seen], count + 1)
+            }
+          None -> count_receipts(rest, own_hash, d, seen, count)
+        }
+    }
+  }
+}
+
+/// `Some(line_id)` when the output is a valid receipt for a new line `d`:
+/// at the own script credential, holding exactly one own-policy token, which
+/// is the receipt named after its datum's `line_id`, with an inline
+/// ReceiptDatum of the same merchant and asset and `volume >= A`. Anything
+/// else (Settings, line UTxOs, foreign tokens) is ignored, never an error.
+fn receipt_line_id(
+  output: Output,
+  own_hash: PolicyId,
+  d: LineDatum,
+) -> Option<ByteArray> {
+  if output.address.payment_credential != Script(own_hash) {
+    None
+  } else {
+    when output.datum is {
+      InlineDatum(raw) ->
+        if raw is r: ReceiptDatum {
+          if and {
+            r.merchant == d.merchant,
+            r.asset_policy == d.asset_policy,
+            r.asset_name == d.asset_name,
+            r.volume >= d.tranche_amount,
+            dict.to_pairs(assets.tokens(output.value, own_hash)) == [
+              Pair(receipt_name_of(r.line_id), 1),
+            ],
+          } {
+            Some(r.line_id)
+          } else {
+            None
+          }
+        } else {
+          None
+        }
+      _ -> None
+    }
+  }
 }
 
 /// Range checks on every static datum field (no lists, bounded numbers).

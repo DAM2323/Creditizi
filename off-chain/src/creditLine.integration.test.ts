@@ -16,6 +16,8 @@ import { hasBundledBlueprint } from "./contract.js";
 import {
   CreditLineContract,
   feeOf,
+  type ReceiptView,
+  receiptNameOf,
   type LineView,
   nextDatumData,
   minRepayment,
@@ -274,7 +276,7 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
   }, 420_000);
 
   it("merchant-only early Close after a fully repaid tranche (released < N)", async () => {
-    const id = await newLine(4000, 2);
+    const id = await newLine(5000, 2);
     await accepted(id);
     let l = await released(id, 1n);
     await send(await asMerchant.repay(l, A));
@@ -282,13 +284,13 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
     expect(l.datum.released).toBeLessThan(l.datum.trancheCount);
     const closeTx = await send(await asMerchant.close(l));
     const closed = await taggedPayments(closeTx, id);
-    expect(closed[addr.merchant]).toBeGreaterThanOrEqual(requiredCollateral(A, 4000n));
+    expect(closed[addr.merchant]).toBeGreaterThanOrEqual(requiredCollateral(A, 5000n));
     expect(closed[addr.supplier]).toBe(l.datum.deposit);
     await poll(() => asMerchant.getLine(id), (x) => x === undefined);
   }, 300_000);
 
   it("cancel ends a line with no collateral", async () => {
-    const id = await newLine(4000, 1);
+    const id = await newLine(5000, 1);
     const l = await line(asSupplier, id);
     // An unaccepted line can only end through Cancel: the merchant cannot Close it.
     await expectRejected(() => asMerchant.close(l), "close of an unaccepted line");
@@ -296,6 +298,141 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
     await send(await asSupplier.cancel(l));
     await poll(() => asSupplier.getLine(id), (x) => x === undefined);
   }, 120_000);
+
+
+  // ---------------------------------------------------------- history tiers
+
+  /** Open at 5000 bps, accept, release, repay in full: a completed line, ready to close. */
+  const completed = async (bps = 5000): Promise<LineView> => {
+    const id = await newLine(bps, 1);
+    await accepted(id);
+    const l = await released(id, 1n);
+    await send(await asMerchant.repay(l, A));
+    return line(asMerchant, id, (x) => x.datum.repaid === A);
+  };
+
+  const merchantReceipts = () => asSupplier.listReceipts({ merchant: addr.merchant, minVolume: A });
+
+  const openWith = (bps: number, extra: Partial<Parameters<CreditLineContract["open"]>[0]> = {}) =>
+    asSupplier.open({
+      merchantAddress: addr.merchant,
+      trancheAmount: A,
+      trancheCount: 1,
+      termMs: TERM_MS,
+      installments: INSTALLMENTS,
+      collateralBps: bps,
+      ...extra,
+    });
+
+  it("history tiers: 0 receipts need 5000, a receipt on Close, plain Close mints nothing", async () => {
+    expect(await merchantReceipts()).toHaveLength(0);
+
+    // 4999 bps with no receipt: a clear client error, and the validator rejects it too.
+    await expect(openWith(4999)).rejects.toThrow(/below the 5000 bps minimum/);
+    await expectRejected(() => openWith(4999, { skipTierCheck: true }), "4999 bps without receipts");
+    // 5000 bps is accepted.
+    const base = await newLine(5000, 1);
+    await line(asSupplier, base);
+
+    // A plain close of a completed line keeps working and mints no receipt.
+    const plain = await completed();
+    const plainTx = await send(await asMerchant.close(plain));
+    await poll(() => asMerchant.getLine(plain.datum.lineId), (x) => x === undefined);
+    expect(await merchantReceipts()).toHaveLength(0);
+    const plainUtxos = await provider.fetchUTxOs(plainTx);
+    expect(plainUtxos.some((u) => u.output.address === asMerchant.scripts.address)).toBe(false);
+
+    // Close with receipt: the line token is burned, the receipt is locked at the script address.
+    const first = await completed();
+    const txHash = await send(await asMerchant.closeWithReceipt(first));
+    await poll(() => asMerchant.getLine(first.datum.lineId), (x) => x === undefined);
+    const paid = await taggedPayments(txHash, first.datum.lineId);
+    expect(paid[addr.supplier]).toBe(first.datum.deposit);
+    expect(paid[addr.merchant]).toBe(lovelaceOf(first) - first.datum.deposit);
+    const found = await poll(merchantReceipts, (r) => r.length === 1);
+    const r = found[0]!;
+    expect(r.lineId).toBe(first.datum.lineId);
+    expect(r.supplier).toBe(first.datum.supplier);
+    expect(r.datum.volume).toBe(A);
+    expect(r.receiptUnit).toBe(asMerchant.scripts.policyId + receiptNameOf(first.datum.lineId));
+    // Receipts are public: another merchant has none.
+    expect(await asSupplier.listReceipts({ merchant: addr.stranger })).toHaveLength(0);
+
+    // A receipt on an incomplete line is refused by the validator: forge the datum the
+    // builder checks, so the transaction reaches script evaluation.
+    const incomplete = await newLine(5000, 1);
+    await accepted(incomplete);
+    const open1 = await released(incomplete, 1n);
+    const forged: LineView = { ...open1, datum: { ...open1.datum, repaid: A } };
+    await expect(asMerchant.closeWithReceipt(open1)).rejects.toThrow(/completed line/);
+    await expectRejected(() => asMerchant.closeWithReceipt(forged), "receipt on an incomplete line");
+    await send(await asMerchant.repay(open1, A));
+  }, 600_000);
+
+  it("history tiers: 1 receipt allows 4500, 3 receipts allow 4000, foreign receipts do not count", async () => {
+    let receipts = await poll(merchantReceipts, (r) => r.length === 1);
+
+    // 4499 bps needs 3 receipts; 4500 needs 1.
+    await expect(openWith(4499)).rejects.toThrow(/below the 4500 bps minimum/);
+    await expectRejected(() => openWith(4499, { skipTierCheck: true }), "4499 bps with 1 receipt");
+    const o1 = await openWith(4500);
+    expect(o1.receipts).toHaveLength(1);
+    await send(o1.built);
+    const tier1 = await line(asSupplier, o1.lineId);
+    expect(tier1.datum.collateralBps).toBe(4500n);
+
+    // 4000 bps with 1 receipt: client error, and the validator rejects it with the receipt attached.
+    await expect(openWith(4000)).rejects.toThrow(/below the 4500 bps minimum/);
+    await expectRejected(
+      () => openWith(4000, { skipTierCheck: true, receipts }),
+      "4000 bps with 1 receipt",
+    );
+
+    // A receipt of another merchant does not count: the stranger as merchant, same receipt attached.
+    await expectRejected(
+      () =>
+        openWith(4500, {
+          merchantAddress: addr.stranger,
+          skipTierCheck: true,
+          receipts,
+        }),
+      "receipt of another merchant",
+    );
+
+    // The same receipt twice counts once: 2 listed copies cannot reach the 3 receipt tier.
+    await expectRejected(
+      () => openWith(4000, { skipTierCheck: true, receipts: [receipts[0]!, receipts[0]!, receipts[0]!] }),
+      "one receipt repeated",
+    );
+
+    // Complete the 4500 line and earn a second receipt, then a third from a 5000 line.
+    await accepted(o1.lineId);
+    const l1 = await released(o1.lineId, 1n);
+    await send(await asMerchant.repay(l1, A));
+    const done1 = await line(asMerchant, o1.lineId, (x) => x.datum.repaid === A);
+    await send(await asMerchant.closeWithReceipt(done1));
+    receipts = await poll(merchantReceipts, (r) => r.length === 2);
+
+    // 2 receipts still give 4500, not 4000.
+    await expectRejected(
+      () => openWith(4000, { skipTierCheck: true, receipts }),
+      "4000 bps with 2 receipts",
+    );
+
+    const done2 = await completed();
+    await send(await asMerchant.closeWithReceipt(done2));
+    receipts = await poll(merchantReceipts, (r) => r.length === 3);
+    const names = new Set(receipts.map((x: ReceiptView) => x.lineId));
+    expect(names.size).toBe(3);
+
+    const o3 = await openWith(4000);
+    expect(o3.receipts).toHaveLength(3);
+    await send(o3.built);
+    const tier3 = await line(asSupplier, o3.lineId);
+    expect(tier3.datum.collateralBps).toBe(4000n);
+    // Below the floor is still refused, receipts or not.
+    await expect(openWith(3999)).rejects.toThrow(/collateralBps/);
+  }, 900_000);
 
   // Lines shared by the default, attack and pause scenarios.
   let d1 = ""; // never repaid
@@ -305,10 +442,10 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
   let d1Line: LineView, d2Line: LineView;
 
   it("default path setup: two released lines", async () => {
-    d1 = await newLine(4000, 1);
-    d2 = await newLine(4000, 1);
-    fresh = await newLine(4000, 1);
-    spareId = await newLine(4000, 1);
+    d1 = await newLine(5000, 1);
+    d2 = await newLine(5000, 1);
+    fresh = await newLine(5000, 1);
+    spareId = await newLine(5000, 1);
     await accepted(d1);
     await accepted(d2);
     await accepted(fresh);
@@ -330,7 +467,7 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
     const script = { code: asMerchant.scripts.code, version: "V3" } as const;
 
     // Release while the previous tranche is unpaid (needs a second tranche).
-    const two = await newLine(4000, 2);
+    const two = await newLine(5000, 2);
     await accepted(two);
     const twoLine = await released(two, 1n);
     await expectRejected(
@@ -428,7 +565,7 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
           trancheCount: 1,
           termMs: TERM_MS,
           installments: INSTALLMENTS,
-          collateralBps: 4000,
+          collateralBps: 5000,
         }),
       "open while paused",
     );
@@ -442,7 +579,7 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
     // Merchant-only Close before any release still works while paused.
     const closeFresh = await send(await asMerchant.close(freshLine));
     const freshPaid = await taggedPayments(closeFresh, fresh);
-    expect(freshPaid[addr.merchant]).toBeGreaterThanOrEqual(requiredCollateral(A, 4000n));
+    expect(freshPaid[addr.merchant]).toBeGreaterThanOrEqual(requiredCollateral(A, 5000n));
     expect(freshPaid[addr.supplier]).toBe(freshLine.datum.deposit);
     await poll(() => asMerchant.getLine(fresh), (x) => x === undefined);
 
@@ -454,9 +591,9 @@ async function expectRejected(build: () => Promise<unknown>, label: string) {
   }, 420_000);
 
   it("default path: claim pays the supplier min(collateral, owed) and the merchant the rest", async () => {
-    const C = requiredCollateral(A, 4000n);
+    const C = requiredCollateral(A, 5000n);
 
-    // d1 (nothing repaid): after the first checkpoint, owed 300 > collateral 120.
+    // d1 (nothing repaid): after the first checkpoint, owed 300 > collateral 150.
     const start1 = Number(d1Line.datum.trancheStart);
     await waitUntil(provider, start1 + TERM_MS / INSTALLMENTS + 3_000);
     const before1 = await line(asSupplier, d1);

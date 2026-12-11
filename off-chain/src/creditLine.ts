@@ -46,6 +46,7 @@ import {
   readCreditSettings,
 } from "./creditSettings.js";
 import { chainTime } from "./settings.js";
+import { blake2b256, bytesToHex, hexToBytes } from "./blake2b.js";
 
 // Transaction builders for the Creditizi `credit_line` validator
 // (docs/design.md section 3, on-chain/lib/creditizi/line.ak). One builder per
@@ -81,7 +82,28 @@ const MINT_TITLE = "credit_line.mint";
 const SPEND_TITLE = "credit_line.spend";
 
 /** Spend redeemer constructor indexes (types.ak `SpendAction`). */
-const SPEND = { accept: 0, release: 1, repay: 2, close: 3, claim: 4, cancel: 5 } as const;
+const SPEND = {
+  accept: 0,
+  release: 1,
+  repay: 2,
+  close: 3,
+  claim: 4,
+  cancel: 5,
+  closeWithReceipt: 6,
+} as const;
+
+/** Mint redeemer constructor of `MintReceipt` (types.ak `MintAction`: Open 0, Burn 1, MintReceipt 2). */
+const MINT_RECEIPT = 2;
+
+/** Domain separator of receipt token names (line.ak `receipt_prefix`). */
+export const RECEIPT_PREFIX = "creditizi.receipt";
+
+/** Receipts counted at Open at most (schedule.ak `max_counted_receipts`). */
+export const MAX_COUNTED_RECEIPTS = 3;
+
+/** Minimum collateral of the history tiers, in basis points (schedule.ak). */
+export const TIER0_MIN_BPS = 5000;
+export const TIER1_MIN_BPS = 4500;
 
 // ---------------------------------------------------------------------- types
 
@@ -149,6 +171,62 @@ export type OpenParams = {
   lineLovelace?: bigint;
   /** Seed UTxO to spend; defaults to a pure ada UTxO of the wallet. */
   seed?: { txHash: string; outputIndex: number };
+  /**
+   * Receipts to attach as reference inputs. By default the merchant's valid
+   * receipts are looked up at the script address and, when the requested
+   * collateral is below 50%, as many as the tier needs (at most 3) are attached.
+   */
+  receipts?: ReceiptView[];
+  /** Skip the client-side tier check and let the validator decide (tests, attack transactions). */
+  skipTierCheck?: boolean;
+};
+
+/** The inline datum of a receipt of completion (types.ak `ReceiptDatum`). */
+export type ReceiptDatum = {
+  /** Line token name of the completed line. */
+  lineId: string;
+  /** Payment key hash of the merchant. */
+  merchant: string;
+  /** Payment key hash of the supplier that issued the credit. */
+  supplier: string;
+  /** Policy id of the line asset; "" for ada. */
+  assetPolicy: string;
+  /** Hex asset name of the line asset; "" for ada. */
+  assetName: string;
+  /** Total credit of the line, `tranche_amount * tranche_count`. */
+  volume: bigint;
+};
+
+/** A valid receipt UTxO at the script address. */
+export type ReceiptView = {
+  utxo: UTxO;
+  datum: ReceiptDatum;
+  /** Unit (policy id + hex name) of the receipt token. */
+  receiptUnit: string;
+  /** Line id of the completed line. */
+  lineId: string;
+  /** Key hash of the supplier that issued the credit. */
+  supplier: string;
+  /** Unit of the line asset: "lovelace" for ada. */
+  assetUnit: string;
+};
+
+/** Which receipts `listReceipts` returns. */
+export type ReceiptQuery = {
+  /** Merchant as a bech32 key address or a 56 hex payment key hash. */
+  merchant: string;
+  /** Line asset: "lovelace" (default) or policy id + hex asset name. */
+  asset?: string;
+  /** Smallest `volume` to accept (the new line's tranche amount). Default 0. */
+  minVolume?: bigint;
+};
+
+/** The merchant's history tier as shown to the supplier before opening. */
+export type MerchantTier = {
+  /** Distinct valid receipts found, capped at 3. */
+  receipts: ReceiptView[];
+  /** Minimum `collateral_bps` the validator accepts for those receipts. */
+  minBps: number;
 };
 
 /** The result of building an Open transaction. */
@@ -160,6 +238,8 @@ export type OpenResult = {
   lineUnit: string;
   seed: { txHash: string; outputIndex: number };
   datum: LineDatum;
+  /** Receipts attached as reference inputs. */
+  receipts: ReceiptView[];
 };
 
 export type SignerOptions = {
@@ -256,6 +336,86 @@ export function requiredRepaid(datum: LineDatum, now: bigint): bigint {
 export function seizedOnClaim(datum: LineDatum): bigint {
   const owed = datum.trancheAmount - datum.repaid;
   return datum.collateral < owed ? datum.collateral : owed;
+}
+
+// ------------------------------------------------------------- receipt helpers
+
+/** Minimum `collateral_bps` at Open for `receipts` distinct valid receipts (schedule.ak `tier_min_bps`). */
+export function tierMinBps(receipts: number): number {
+  if (receipts >= MAX_COUNTED_RECEIPTS) return COLLATERAL_FLOOR_BPS;
+  if (receipts >= 1) return TIER1_MIN_BPS;
+  return TIER0_MIN_BPS;
+}
+
+/** Fewest receipts that make `collateralBps` acceptable, or undefined when even 3 do not. */
+export function receiptsNeededFor(collateralBps: number): number | undefined {
+  for (let n = 0; n <= MAX_COUNTED_RECEIPTS; n++) {
+    if (collateralBps >= tierMinBps(n)) return n;
+  }
+  return undefined;
+}
+
+/** Receipt token name of a line: `blake2b_256(utf8("creditizi.receipt") ++ line_id)`, hex. */
+export function receiptNameOf(lineId: string): string {
+  const prefix = new TextEncoder().encode(RECEIPT_PREFIX);
+  const id = hexToBytes(lineId);
+  const input = new Uint8Array(prefix.length + id.length);
+  input.set(prefix);
+  input.set(id, prefix.length);
+  return bytesToHex(blake2b256(input));
+}
+
+/** Encode a receipt datum as Plutus data (field order of types.ak `ReceiptDatum`). */
+export function receiptDatumData(d: ReceiptDatum): Data {
+  return mConStr0([d.lineId, d.merchant, d.supplier, d.assetPolicy, d.assetName, d.volume]);
+}
+
+/** Decode the inline datum (CBOR hex) of a receipt UTxO. */
+export function decodeReceiptDatum(datumCbor: string): ReceiptDatum {
+  const json = deserializeDatum<PlutusJson>(datumCbor);
+  const f = json.fields ?? [];
+  if (Number(json.constructor) !== 0 || f.length !== 6) throw new Error("Not a Creditizi receipt datum");
+  return {
+    lineId: bytesField(f[0]),
+    merchant: bytesField(f[1]),
+    supplier: bytesField(f[2]),
+    assetPolicy: bytesField(f[3]),
+    assetName: bytesField(f[4]),
+    volume: intField(f[5]),
+  };
+}
+
+/**
+ * The receipt a UTxO at the script address represents, or undefined. Mirrors the
+ * validator: an inline ReceiptDatum and exactly one token of the script's
+ * policy, named after the datum's line id. Matching a merchant, asset or
+ * volume is up to the caller.
+ */
+export function parseReceipt(utxo: UTxO, policyId: string): ReceiptView | undefined {
+  const cbor = utxo.output.plutusData;
+  if (cbor === undefined) return undefined;
+  let datum: ReceiptDatum;
+  try {
+    datum = decodeReceiptDatum(cbor);
+  } catch {
+    return undefined;
+  }
+  const own = utxo.output.amount.filter((a) => a.unit.startsWith(policyId) && a.unit !== "lovelace");
+  const receiptUnit = policyId + receiptNameOf(datum.lineId);
+  if (own.length !== 1 || own[0]!.unit !== receiptUnit || BigInt(own[0]!.quantity) !== 1n) return undefined;
+  return {
+    utxo,
+    datum,
+    receiptUnit,
+    lineId: datum.lineId,
+    supplier: datum.supplier,
+    assetUnit: assetUnitOf(datum),
+  };
+}
+
+/** The 56 hex payment key hash of a key address, or the input itself when it already is one. */
+export function merchantKeyOf(merchant: string): string {
+  return /^[0-9a-fA-F]{56}$/.test(merchant) ? merchant.toLowerCase() : paymentKeyHash(merchant);
 }
 
 /** Check the datum ranges the validator enforces at Open, before building. */
@@ -552,6 +712,36 @@ export class CreditLineContract {
     return lines;
   }
 
+  /**
+   * Valid receipts at the script address for a merchant, asset and minimum
+   * volume, one per distinct line id, each with the supplier that issued it.
+   */
+  async listReceipts(query: ReceiptQuery): Promise<ReceiptView[]> {
+    const key = merchantKeyOf(query.merchant);
+    const { policy, name } = splitUnit(query.asset ?? "lovelace");
+    const minVolume = query.minVolume ?? 0n;
+    const utxos = await this.provider.fetchAddressUTxOs(this.scripts.address);
+    const seen = new Set<string>();
+    const found: ReceiptView[] = [];
+    for (const utxo of utxos) {
+      const r = parseReceipt(utxo, this.scripts.policyId);
+      if (r === undefined || seen.has(r.lineId)) continue;
+      const d = r.datum;
+      if (d.merchant !== key || d.assetPolicy !== policy || d.assetName !== name || d.volume < minVolume) {
+        continue;
+      }
+      seen.add(r.lineId);
+      found.push(r);
+    }
+    return found;
+  }
+
+  /** The merchant's history tier for a new line: counted receipts (at most 3) and the minimum collateral. */
+  async merchantTier(query: ReceiptQuery): Promise<MerchantTier> {
+    const receipts = (await this.listReceipts(query)).slice(0, MAX_COUNTED_RECEIPTS);
+    return { receipts, minBps: tierMinBps(receipts.length) };
+  }
+
   // ---------------------------------------------------------------- internals
 
   private async actor(): Promise<{ keyHash: string; changeAddress: string; utxos: Awaited<ReturnType<TxBuilder["readPayer"]>>["utxos"] }> {
@@ -674,6 +864,34 @@ export class CreditLineContract {
     const lineUnit = this.scripts.policyId + lineId;
     const { policy, name } = splitUnit(p.asset ?? "lovelace");
 
+    // History tier: below 50% collateral the validator needs distinct valid
+    // receipts of this merchant as reference inputs.
+    const needed = receiptsNeededFor(p.collateralBps);
+    let receipts: ReceiptView[] = [];
+    if (p.receipts !== undefined) {
+      receipts = p.receipts.slice(0, MAX_COUNTED_RECEIPTS);
+    } else if (p.collateralBps < TIER0_MIN_BPS) {
+      const tier = await this.merchantTier({
+        merchant: p.merchantAddress,
+        asset: p.asset,
+        minVolume: p.trancheAmount,
+      });
+      if (!p.skipTierCheck && tier.receipts.length < (needed ?? MAX_COUNTED_RECEIPTS)) {
+        throw new Error(
+          `Collateral of ${p.collateralBps} bps is below the ${tier.minBps} bps minimum for this merchant ` +
+            `(${tier.receipts.length} valid receipt${tier.receipts.length === 1 ? "" : "s"} found; ` +
+            `4500 bps needs 1, 4000 bps needs 3, otherwise 5000 bps).`,
+        );
+      }
+      receipts = tier.receipts.slice(0, needed ?? MAX_COUNTED_RECEIPTS);
+    }
+    if (!p.skipTierCheck && p.collateralBps < tierMinBps(receipts.length)) {
+      throw new Error(
+        `Collateral of ${p.collateralBps} bps is below the ${tierMinBps(receipts.length)} bps minimum ` +
+          `for the ${receipts.length} receipt(s) given.`,
+      );
+    }
+
     const datum: LineDatum = {
       lineId,
       supplier: keyHash,
@@ -746,11 +964,14 @@ export class CreditLineContract {
           label: "line",
         }),
         referenceInput({ utxo: settings.utxo, label: "settings" }),
+        ...receipts.map((r) =>
+          referenceInput({ utxo: r.utxo, label: `receipt ${r.lineId.slice(0, 6)}` }),
+        ),
         ...this.signers(keyHash),
       ],
       { payer: this.wallet },
     );
-    return { built, lineId, lineUnit, seed, datum };
+    return { built, lineId, lineUnit, seed, datum, receipts };
   }
 
   /** Accept (merchant): lock the required collateral in the line UTxO. */
@@ -853,6 +1074,59 @@ export class CreditLineContract {
       this.payment(d.supplierAddress, { lovelace: d.deposit }, d.lineId, "deposit"),
       this.payment(d.merchantAddress, this.residual(line, [["lovelace", d.deposit]]), d.lineId, "collateral"),
     );
+    return this.builder.build(parts, { payer: this.wallet });
+  }
+
+  /**
+   * Close with receipt (merchant): like `close`, for a line whose every tranche
+   * was released and fully repaid. The line token is burned, a receipt token
+   * named after the line is minted, and it is locked at the script address with
+   * an inline ReceiptDatum. The merchant funds the receipt's minimum ada.
+   */
+  async closeWithReceipt(line: LineView, options: SignerOptions = {}): Promise<BuiltTx> {
+    const { keyHash } = await this.actor();
+    const d = line.datum;
+    if (d.collateral <= 0n || d.released !== d.trancheCount || d.repaid !== d.trancheAmount) {
+      throw new Error(
+        "A receipt needs a completed line: accepted, every tranche released and the last one fully repaid. Use close instead.",
+      );
+    }
+    const receiptName = receiptNameOf(d.lineId);
+    const receiptUnit = this.scripts.policyId + receiptName;
+    const receiptDatum = receiptDatumData({
+      lineId: d.lineId,
+      merchant: d.merchant,
+      supplier: d.supplier,
+      assetPolicy: d.assetPolicy,
+      assetName: d.assetName,
+      volume: d.trancheAmount * d.trancheCount,
+    });
+    const minAda = getUtxoMinLovelace({
+      address: this.scripts.address,
+      amount: [
+        { unit: "lovelace", quantity: "0" },
+        { unit: receiptUnit, quantity: "1" },
+      ],
+      plutusData: datumCborOf(receiptDatum),
+    });
+    const parts: TxPart[] = [
+      this.spendLine(line, mConStr(SPEND.closeWithReceipt, [])),
+      mint.plutus({
+        script: this.script,
+        redeemer: { data: mConStr(MINT_RECEIPT, []) },
+        assets: { [d.lineId]: -1n, [receiptName]: 1n },
+        label: "receipt",
+      }),
+      ...this.signers(keyHash, options.cosigners),
+      this.payment(d.supplierAddress, { lovelace: d.deposit }, d.lineId, "deposit"),
+      this.payment(d.merchantAddress, this.residual(line, [["lovelace", d.deposit]]), d.lineId, "collateral"),
+      output({
+        address: this.scripts.address,
+        value: { lovelace: minAda + LINE_LOVELACE_MARGIN / 10n, [receiptUnit]: 1n },
+        datum: { type: "inline", data: receiptDatum },
+        label: "receipt",
+      }),
+    ];
     return this.builder.build(parts, { payer: this.wallet });
   }
 

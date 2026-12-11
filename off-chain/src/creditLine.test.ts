@@ -1,11 +1,19 @@
 import { addressToData } from "@contracts-library/meshjs";
-import { serializeData } from "@meshsdk/core";
+import { resolveDataHash, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
+import { blake2b256, bytesToHex, hexToBytes } from "./blake2b.js";
 import { hasBundledBlueprint } from "./contract.js";
 import {
   assertOpenParams,
   decodeLineDatum,
+  decodeReceiptDatum,
+  merchantKeyOf,
+  parseReceipt,
+  receiptDatumData,
+  receiptNameOf,
+  receiptsNeededFor,
+  tierMinBps,
   feeOf,
   type LineDatum,
   lineDatumData,
@@ -106,6 +114,85 @@ describe("credit line pure helpers", () => {
     expect(p.upper - p.lower).toBeLessThanOrEqual(600_000);
     expect(p.upper % 1000).toBe(0);
     expect(() => slotWindow("preprod", 1_700_000_000_000, 3_600_001)).toThrow();
+  });
+});
+
+describe("receipt helpers", () => {
+  it("hashes with blake2b-256", () => {
+    expect(bytesToHex(blake2b256(new TextEncoder().encode("abc")))).toBe(
+      "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319",
+    );
+    // Mesh hashes the CBOR of a data value with blake2b-256: a 40 byte string is 0x5828 ++ bytes.
+    const body = "cd".repeat(40);
+    expect(bytesToHex(blake2b256(hexToBytes("5828" + body)))).toBe(resolveDataHash(body));
+    // Inputs longer than one 128 byte block.
+    // Plutus encodes byte strings over 64 bytes as an indefinite chunked string (5f, 64 byte chunks, ff).
+    const long = "ef".repeat(300);
+    const cbor = "5f" + ("5840" + "ef".repeat(64)).repeat(4) + "582c" + "ef".repeat(44) + "ff";
+    expect(bytesToHex(blake2b256(hexToBytes(cbor)))).toBe(resolveDataHash(long));
+  });
+
+  it("derives the receipt name from the line id", () => {
+    const id = "ab".repeat(32);
+    const name = receiptNameOf(id);
+    expect(name).toMatch(/^[0-9a-f]{64}$/);
+    expect(name).not.toBe(id);
+    const prefix = new TextEncoder().encode("creditizi.receipt");
+    const input = new Uint8Array([...prefix, ...hexToBytes(id)]);
+    expect(name).toBe(bytesToHex(blake2b256(input)));
+    expect(receiptNameOf("cd".repeat(32))).not.toBe(name);
+    // Same value as line.receipt_name_of on-chain for this line id.
+    expect(name).toBe("947cecf45236109f71edea6087f5b623d9bb74d0e8c5a8128bab7c46f33deb61");
+  });
+
+  it("round trips the receipt datum", () => {
+    const d = {
+      lineId: "ab".repeat(32),
+      merchant: key(3),
+      supplier: key(2),
+      assetPolicy: "",
+      assetName: "",
+      volume: 3600n,
+    };
+    expect(decodeReceiptDatum(serializeData(receiptDatumData(d)))).toEqual(d);
+    expect(() => decodeReceiptDatum(serializeData(lineDatumData(datum, addresses)))).toThrow();
+  });
+
+  it("maps receipt counts to the collateral tiers", () => {
+    expect([0, 1, 2, 3, 4, 10].map(tierMinBps)).toEqual([5000, 4500, 4500, 4000, 4000, 4000]);
+    expect(receiptsNeededFor(5000)).toBe(0);
+    expect(receiptsNeededFor(4999)).toBe(1);
+    expect(receiptsNeededFor(4500)).toBe(1);
+    expect(receiptsNeededFor(4499)).toBe(3);
+    expect(receiptsNeededFor(4000)).toBe(3);
+    expect(receiptsNeededFor(3999)).toBeUndefined();
+  });
+
+  it("parses only well formed receipt UTxOs", () => {
+    const policy = "11".repeat(28);
+    const d = {
+      lineId: "ab".repeat(32),
+      merchant: key(3),
+      supplier: key(2),
+      assetPolicy: "",
+      assetName: "",
+      volume: 3600n,
+    };
+    const utxo = (units: string[], plutusData = serializeData(receiptDatumData(d))) =>
+      ({
+        input: { txHash: "00".repeat(32), outputIndex: 0 },
+        output: {
+          address: ADDR,
+          amount: [{ unit: "lovelace", quantity: "2000000" }, ...units.map((unit) => ({ unit, quantity: "1" }))],
+          plutusData,
+        },
+      }) as never;
+    const unit = policy + receiptNameOf(d.lineId);
+    expect(parseReceipt(utxo([unit]), policy)?.supplier).toBe(key(2));
+    expect(parseReceipt(utxo([policy + "00"]), policy)).toBeUndefined();
+    expect(parseReceipt(utxo([unit, policy + "01"]), policy)).toBeUndefined();
+    expect(parseReceipt(utxo([unit], serializeData(lineDatumData(datum, addresses))), policy)).toBeUndefined();
+    expect(merchantKeyOf(key(3).toUpperCase())).toBe(key(3));
   });
 });
 

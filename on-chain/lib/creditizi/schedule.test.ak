@@ -2,7 +2,8 @@
 
 use creditizi/fuzzers.{and_then, int_between, map}
 use creditizi/schedule.{
-  fee_of, min_repayment, required_collateral, required_repaid, supplier_share,
+  collateral_floor_bps, fee_of, min_repayment, required_collateral,
+  required_repaid, supplier_share, tier_min_bps,
 }
 
 /// A schedule case: (A, start, term_ms, m, t1, t2) with t1 <= t2 and
@@ -136,4 +137,25 @@ test prop_collateral_at_least_ratio(case via fee_case()) {
   let bps = 4000 + extra * 6
   let c = required_collateral(amount, bps)
   c * 10000 >= amount * bps && ( c - 1 ) * 10000 < amount * bps || amount == 0
+}
+
+// History tiers: the minimum never goes below the floor or above 50%, and
+// more receipts never raise it.
+
+test prop_tier_min_bounded_and_monotonic(k via int_between(0, 1000)) {
+  and {
+    tier_min_bps(k) >= collateral_floor_bps,
+    tier_min_bps(k) <= 5000,
+    tier_min_bps(k + 1) <= tier_min_bps(k),
+  }
+}
+
+test tier_min_values() {
+  and {
+    tier_min_bps(0) == 5000,
+    tier_min_bps(1) == 4500,
+    tier_min_bps(2) == 4500,
+    tier_min_bps(3) == 4000,
+    tier_min_bps(4) == 4000,
+  }
 }

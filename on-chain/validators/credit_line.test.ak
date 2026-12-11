@@ -1,19 +1,25 @@
 //// Tests of the credit_line validator: one positive test per transition, then
 //// negative tests per precondition and per threat (docs/design.md section 5).
 
+use aiken/collection/list
 use aiken/interval.{Interval, IntervalBound, NegativeInfinity, PositiveInfinity}
 use aiken/primitive/bytearray
-use cardano/address.{Address, Pointer, from_script, from_verification_key}
+use cardano/address.{
+  Address, Inline, Pointer, Script, VerificationKey, from_script,
+  from_verification_key,
+}
 use cardano/assets.{Assets, add, from_asset, from_lovelace, zero}
 use cardano/transaction.{
-  InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
+  DatumHash, InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
 use contracts_library/settings/types.{SettingsDatum} as settings_types
-use creditizi/fuzzers.{int_between}
+use creditizi/fuzzers.{and_then, int_between, map}
 use creditizi/line
+use creditizi/schedule.{tier_min_bps}
 use creditizi/types.{
-  Accept, Burn, Cancel, Claim, Close, LineDatum, MintAction, Open, Params,
-  ProtocolSettings, Release, Repay, SpendAction,
+  Accept, Burn, Cancel, Claim, Close, CloseWithReceipt, LineDatum, MintAction,
+  MintReceipt, Open, Params, ProtocolSettings, ReceiptDatum, Release, Repay,
+  SpendAction,
 }
 use helpers.{test_settings_policy, test_settings_token_name}
 
@@ -2123,4 +2129,889 @@ test fail_close_supplier_takes_deposit_plus_one() fail {
     ],
   }
   spend(from, Close, tx)
+}
+
+// ----------------------- LAYER 2: HISTORY TIERS -------------------------------
+
+/// Line ids of earlier completed lines of the same merchant.
+const past_a = #"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+
+const past_b = #"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+
+const past_c = #"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+
+const past_d = #"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+
+const past_e = #"e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
+
+/// Receipt of an earlier ada line of 3 tranches of `amount`.
+fn receipt_datum(id: ByteArray) -> ReceiptDatum {
+  ReceiptDatum {
+    line_id: id,
+    merchant,
+    supplier,
+    asset_policy: "",
+    asset_name: "",
+    volume: amount * 3,
+  }
+}
+
+fn receipt_value(id: ByteArray) -> Assets {
+  from_lovelace(min_ada) |> add(script, line.receipt_name_of(id), 1)
+}
+
+/// A reference input with any address, value and datum.
+fn ref_input(index: Int, address: Address, value: Assets, datum: Data) -> Input {
+  Input {
+    output_reference: OutputReference {
+      transaction_id: #"7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c",
+      output_index: index,
+    },
+    output: Output {
+      address,
+      value,
+      datum: InlineDatum(datum),
+      reference_script: None,
+    },
+  }
+}
+
+/// A genuine receipt UTxO for datum `r`.
+fn receipt_ref(index: Int, r: ReceiptDatum) -> Input {
+  ref_input(index, line_addr(), receipt_value(r.line_id), r)
+}
+
+fn good_receipt(index: Int, id: ByteArray) -> Input {
+  receipt_ref(index, receipt_datum(id))
+}
+
+/// The first `k` of five distinct valid receipts.
+fn receipts(k: Int) -> List<Input> {
+  list.take(
+    [
+      good_receipt(0, past_a),
+      good_receipt(1, past_b),
+      good_receipt(2, past_c),
+      good_receipt(3, past_d),
+      good_receipt(4, past_e),
+    ],
+    k,
+  )
+}
+
+/// Open of the default ada line at `bps`, with `refs` next to Settings.
+fn open_tiered(bps: Int, refs: List<Input>) -> Transaction {
+  Transaction {
+    ..open_with(LineDatum { ..opened(), collateral_bps: bps }),
+    reference_inputs: [settings_input(False, fee_bps), ..refs],
+  }
+}
+
+fn open_ok(bps: Int, refs: List<Input>) -> Bool {
+  mint(Open { seed }, open_tiered(bps, refs))
+}
+
+// Tier boundaries.
+
+test open_new_merchant_at_5000() {
+  open_ok(5000, [])
+}
+
+test fail_open_new_merchant_at_4999() fail {
+  open_ok(4999, [])
+}
+
+test open_one_receipt_at_4500() {
+  open_ok(4500, receipts(1))
+}
+
+test fail_open_one_receipt_at_4499() fail {
+  open_ok(4499, receipts(1))
+}
+
+test open_two_receipts_at_4500() {
+  open_ok(4500, receipts(2))
+}
+
+test fail_open_two_receipts_at_4499() fail {
+  open_ok(4499, receipts(2))
+}
+
+test fail_open_two_receipts_at_4000() fail {
+  open_ok(4000, receipts(2))
+}
+
+test open_three_receipts_at_4000() {
+  open_ok(4000, receipts(3))
+}
+
+test fail_open_three_receipts_at_3999() fail {
+  open_ok(3999, receipts(3))
+}
+
+test open_five_receipts_at_4000() {
+  open_ok(4000, receipts(5))
+}
+
+test fail_open_five_receipts_at_3999() fail {
+  open_ok(3999, receipts(5))
+}
+
+test open_with_receipts_supplier_may_ask_more() {
+  open_ok(7500, receipts(3))
+}
+
+test open_receipt_before_settings_reference() {
+  let tx = Transaction {
+    ..open_tiered(4500, []),
+    reference_inputs: [good_receipt(0, past_a), settings_input(False, fee_bps)],
+  }
+  mint(Open { seed }, tx)
+}
+
+test open_ignores_non_receipt_reference_inputs() {
+  // A line UTxO and a wallet UTxO as reference inputs are ignored, not errors.
+  let line_ref_input =
+    ref_input(8, line_addr(), line_value(min_ada + collateral), accepted())
+  let wallet_ref_input =
+    ref_input(9, merchant_addr(), from_lovelace(min_ada), receipt_datum(past_b))
+  open_ok(4500, [line_ref_input, wallet_ref_input, good_receipt(0, past_a)])
+}
+
+test fail_open_only_non_receipt_reference_inputs() fail {
+  let line_ref_input =
+    ref_input(8, line_addr(), line_value(min_ada + collateral), accepted())
+  open_ok(4500, [line_ref_input])
+}
+
+test fail_open_receipt_with_datum_hash() fail {
+  let r = good_receipt(0, past_a)
+  let hashed = Input {
+    ..r,
+    output: Output { ..r.output, datum: DatumHash(#"00") },
+  }
+  open_ok(4500, [hashed])
+}
+
+test open_token_line_with_token_receipt() {
+  let d = LineDatum {
+    ..opened(),
+    asset_policy: usd_policy,
+    asset_name: usd_name,
+    collateral_bps: 4500,
+  }
+  let r = ReceiptDatum {
+    ..receipt_datum(past_a),
+    asset_policy: usd_policy,
+    asset_name: usd_name,
+  }
+  let tx = Transaction {
+    ..open_with(d),
+    reference_inputs: [settings_input(False, fee_bps), receipt_ref(0, r)],
+  }
+  mint(Open { seed }, tx)
+}
+
+test open_receipt_from_other_supplier_counts() {
+  // History belongs to the merchant, whichever supplier the receipt names.
+  let r = ReceiptDatum { ..receipt_datum(past_a), supplier: stranger }
+  open_ok(4500, [receipt_ref(0, r)])
+}
+
+test open_receipt_volume_equal_to_tranche() {
+  let r = ReceiptDatum { ..receipt_datum(past_a), volume: amount }
+  open_ok(4500, [receipt_ref(0, r)])
+}
+
+// Attacks on the receipt count at Open.
+
+test fail_open_fake_receipt_other_policy() fail {
+  let value =
+    from_lovelace(min_ada)
+      |> add(other_script, line.receipt_name_of(past_a), 1)
+  open_ok(4500, [ref_input(0, line_addr(), value, receipt_datum(past_a))])
+}
+
+test fail_open_receipt_outside_script_address() fail {
+  let address = from_script(other_script)
+  open_ok(
+    4500,
+    [ref_input(0, address, receipt_value(past_a), receipt_datum(past_a))],
+  )
+}
+
+test fail_open_receipt_wrong_name_for_datum() fail {
+  // Token of a different line than the one its datum names.
+  open_ok(
+    4500,
+    [ref_input(0, line_addr(), receipt_value(past_b), receipt_datum(past_a))],
+  )
+}
+
+test fail_open_receipt_named_as_line_token() fail {
+  // A line token (name = line_id) is not a receipt.
+  let value = from_lovelace(min_ada) |> add(script, past_a, 1)
+  open_ok(4500, [ref_input(0, line_addr(), value, receipt_datum(past_a))])
+}
+
+test fail_open_receipt_quantity_two() fail {
+  let value = receipt_value(past_a) |> add(script, line.receipt_name_of(past_a), 1)
+  open_ok(4500, [ref_input(0, line_addr(), value, receipt_datum(past_a))])
+}
+
+test fail_open_receipt_with_extra_own_token() fail {
+  let value = receipt_value(past_a) |> add(script, past_b, 1)
+  open_ok(4500, [ref_input(0, line_addr(), value, receipt_datum(past_a))])
+}
+
+test fail_open_receipt_of_other_merchant() fail {
+  let r = ReceiptDatum { ..receipt_datum(past_a), merchant: stranger }
+  open_ok(4500, [receipt_ref(0, r)])
+}
+
+test fail_open_receipt_other_asset_policy() fail {
+  let r = ReceiptDatum {
+    ..receipt_datum(past_a),
+    asset_policy: usd_policy,
+    asset_name: usd_name,
+  }
+  open_ok(4500, [receipt_ref(0, r)])
+}
+
+test fail_open_receipt_other_asset_name() fail {
+  // Token line in USD, receipt of a line in another token of the same policy.
+  let d = LineDatum {
+    ..opened(),
+    asset_policy: usd_policy,
+    asset_name: usd_name,
+    collateral_bps: 4500,
+  }
+  let r = ReceiptDatum {
+    ..receipt_datum(past_a),
+    asset_policy: usd_policy,
+    asset_name: "EUR",
+  }
+  let tx = Transaction {
+    ..open_with(d),
+    reference_inputs: [settings_input(False, fee_bps), receipt_ref(0, r)],
+  }
+  mint(Open { seed }, tx)
+}
+
+test fail_open_receipt_volume_below_tranche() fail {
+  let r = ReceiptDatum { ..receipt_datum(past_a), volume: amount - 1 }
+  open_ok(4500, [receipt_ref(0, r)])
+}
+
+test open_same_receipt_twice_counts_once() {
+  open_ok(4500, [good_receipt(0, past_a), good_receipt(0, past_a)])
+}
+
+test fail_open_same_receipt_twice_counts_once() fail {
+  // a, a, b are two distinct receipts: 45% tier, not 40%.
+  open_ok(
+    4000,
+    [good_receipt(0, past_a), good_receipt(0, past_a), good_receipt(1, past_b)],
+  )
+}
+
+test fail_open_same_line_id_in_two_utxos_counts_once() fail {
+  open_ok(
+    4000,
+    [good_receipt(0, past_a), good_receipt(1, past_a), good_receipt(2, past_b)],
+  )
+}
+
+test fail_open_bad_receipts_do_not_fill_top_tier() fail {
+  // Two valid receipts and one of another merchant: still the 45% tier.
+  let foreign = ReceiptDatum { ..receipt_datum(past_c), merchant: stranger }
+  open_ok(4000, [receipt_ref(2, foreign), ..receipts(2)])
+}
+
+// Property tests over the tiers.
+
+/// (bps, k): any `bps` in [lo, hi] and 0 to 5 valid receipts.
+fn bps_and_receipts(lo: Int, hi: Int) -> Fuzzer<(Int, Int)> {
+  and_then(int_between(lo, hi), fn(bps) { map(int_between(0, 5), fn(k) { (bps, k) }) })
+}
+
+test prop_open_below_floor_always_fails(
+  case via bps_and_receipts(0, 3999),
+) {
+  let (bps, k) = case
+  !open_ok(bps, receipts(k))
+}
+
+test prop_open_below_tier_min_fails(case via bps_and_receipts(1, 1000)) {
+  let (short, k) = case
+  !open_ok(tier_min_bps(k) - short, receipts(k))
+}
+
+test prop_open_at_or_above_tier_min_passes(case via bps_and_receipts(0, 5000)) {
+  // tier_min_bps(k) + extra stays within 10000 for any k.
+  let (extra, k) = case
+  open_ok(tier_min_bps(k) + extra, receipts(k))
+}
+
+// Close with a receipt of completion.
+
+/// A fully completed line: all 3 tranches released and the last one repaid.
+fn done() -> LineDatum {
+  active(3, t0, amount)
+}
+
+fn own_receipt() -> ReceiptDatum {
+  receipt_datum(lid())
+}
+
+fn receipt_name() -> ByteArray {
+  line.receipt_name_of(lid())
+}
+
+fn receipt_mint() -> Assets {
+  burn_one() |> add(script, receipt_name(), 1)
+}
+
+fn receipt_output_with(address: Address, value: Assets, datum: Data) -> Output {
+  Output { address, value, datum: InlineDatum(datum), reference_script: None }
+}
+
+fn receipt_output() -> Output {
+  receipt_output_with(line_addr(), receipt_value(lid()), own_receipt())
+}
+
+/// Close of `from` with the receipt output; the merchant funds its min ada
+/// from a wallet input.
+fn close_receipt_tx(from: LineDatum, receipt: Output) -> Transaction {
+  Transaction {
+    ..close_tx(from, [merchant]),
+    inputs: [line_input(from, line_value(min_ada + collateral)), wallet_input(seed)],
+    outputs: [
+      tagged(supplier_addr(), from_lovelace(min_ada)),
+      tagged(merchant_addr(), from_lovelace(collateral)),
+      receipt,
+    ],
+    mint: receipt_mint(),
+  }
+}
+
+fn receipt_tx() -> Transaction {
+  close_receipt_tx(done(), receipt_output())
+}
+
+/// Spend and mint handlers on a receipt transaction.
+fn closes_with_receipt(from: LineDatum, tx: Transaction) -> Bool {
+  spend(from, CloseWithReceipt, tx) && mint(MintReceipt, tx)
+}
+
+test close_with_receipt_mints_receipt() {
+  closes_with_receipt(done(), receipt_tx())
+}
+
+test close_with_receipt_extra_lovelace_in_receipt() {
+  let receipt =
+    receipt_output_with(
+      line_addr(),
+      receipt_value(lid()) |> add("", "", 3_000_000),
+      own_receipt(),
+    )
+  closes_with_receipt(done(), close_receipt_tx(done(), receipt))
+}
+
+test close_with_receipt_token_line() {
+  let (d0, v) = usd_line(amount)
+  let d = LineDatum { ..d0, released: 3 }
+  let r = ReceiptDatum {
+    ..own_receipt(),
+    asset_policy: usd_policy,
+    asset_name: usd_name,
+  }
+  let tx = Transaction {
+    ..receipt_tx(),
+    inputs: [line_input(d, v), wallet_input(seed)],
+    outputs: [
+      tagged(supplier_addr(), from_lovelace(min_ada)),
+      tagged(
+        merchant_addr(),
+        from_lovelace(1_200_000) |> add(usd_policy, usd_name, collateral),
+      ),
+      receipt_output_with(line_addr(), receipt_value(lid()), r),
+    ],
+  }
+  closes_with_receipt(d, tx)
+}
+
+test close_with_receipt_while_paused() {
+  let tx = Transaction {
+    ..receipt_tx(),
+    reference_inputs: [settings_input(True, fee_bps)],
+  }
+  closes_with_receipt(done(), tx)
+}
+
+test plain_close_of_completed_line_mints_nothing() {
+  // The merchant may always close without a receipt.
+  let tx = close_tx(done(), [merchant])
+  spend(done(), Close, tx) && mint(Burn, tx)
+}
+
+test fail_plain_close_mints_receipt() fail {
+  spend(done(), Close, receipt_tx())
+}
+
+test fail_burn_redeemer_mints_receipt() fail {
+  mint(Burn, receipt_tx())
+}
+
+test fail_close_with_receipt_without_receipt_mint() fail {
+  // CloseWithReceipt cannot be used as a plain Close.
+  let tx = close_tx(done(), [merchant])
+  spend(done(), CloseWithReceipt, tx)
+}
+
+test fail_receipt_released_below_count() fail {
+  let from = active(2, t0, amount)
+  spend(from, CloseWithReceipt, close_receipt_tx(from, receipt_output()))
+}
+
+test fail_receipt_repaid_below_amount() fail {
+  let from = active(3, t0, amount - 1)
+  spend(from, CloseWithReceipt, close_receipt_tx(from, receipt_output()))
+}
+
+test fail_receipt_unreleased_accepted_line() fail {
+  let from = accepted()
+  spend(from, CloseWithReceipt, close_receipt_tx(from, receipt_output()))
+}
+
+test fail_receipt_signed_by_supplier() fail {
+  let tx = Transaction { ..receipt_tx(), extra_signatories: [supplier] }
+  spend(done(), CloseWithReceipt, tx)
+}
+
+test fail_receipt_supplier_payout_short() fail {
+  let tx = Transaction {
+    ..receipt_tx(),
+    outputs: [
+      tagged(supplier_addr(), from_lovelace(min_ada - 1)),
+      tagged(merchant_addr(), from_lovelace(collateral + 1)),
+      receipt_output(),
+    ],
+  }
+  spend(done(), CloseWithReceipt, tx)
+}
+
+test fail_receipt_funded_from_merchant_payout() fail {
+  // The receipt min ada cannot come out of the merchant's share.
+  let tx = Transaction {
+    ..receipt_tx(),
+    outputs: [
+      tagged(supplier_addr(), from_lovelace(min_ada)),
+      tagged(merchant_addr(), from_lovelace(collateral - min_ada)),
+      receipt_output(),
+    ],
+  }
+  spend(done(), CloseWithReceipt, tx)
+}
+
+test fail_receipt_two_line_inputs() fail {
+  // Double satisfaction: one set of payouts and one receipt for two lines.
+  let second = Input {
+    output_reference: OutputReference {
+      transaction_id: line_ref.transaction_id,
+      output_index: 1,
+    },
+    output: line_output(done(), line_value(min_ada + collateral)),
+  }
+  let tx = Transaction {
+    ..receipt_tx(),
+    inputs: [line_input(done(), line_value(min_ada + collateral)), second],
+  }
+  spend(done(), CloseWithReceipt, tx)
+}
+
+test fail_receipt_mint_two_line_inputs() fail {
+  let second = Input {
+    output_reference: OutputReference {
+      transaction_id: line_ref.transaction_id,
+      output_index: 1,
+    },
+    output: line_output(done(), line_value(min_ada + collateral)),
+  }
+  let tx = Transaction {
+    ..receipt_tx(),
+    inputs: [line_input(done(), line_value(min_ada + collateral)), second],
+  }
+  mint(MintReceipt, tx)
+}
+
+// Receipt datum, field by field.
+
+fn receipt_with(r: ReceiptDatum) -> Transaction {
+  close_receipt_tx(
+    done(),
+    receipt_output_with(line_addr(), receipt_value(lid()), r),
+  )
+}
+
+test fail_receipt_datum_wrong_line_id() fail {
+  spend(
+    done(),
+    CloseWithReceipt,
+    receipt_with(ReceiptDatum { ..own_receipt(), line_id: past_a }),
+  )
+}
+
+test fail_receipt_datum_wrong_merchant() fail {
+  spend(
+    done(),
+    CloseWithReceipt,
+    receipt_with(ReceiptDatum { ..own_receipt(), merchant: stranger }),
+  )
+}
+
+test fail_receipt_datum_wrong_supplier() fail {
+  spend(
+    done(),
+    CloseWithReceipt,
+    receipt_with(ReceiptDatum { ..own_receipt(), supplier: stranger }),
+  )
+}
+
+test fail_receipt_datum_wrong_asset_policy() fail {
+  spend(
+    done(),
+    CloseWithReceipt,
+    receipt_with(ReceiptDatum { ..own_receipt(), asset_policy: usd_policy }),
+  )
+}
+
+test fail_receipt_datum_wrong_asset_name() fail {
+  spend(
+    done(),
+    CloseWithReceipt,
+    receipt_with(ReceiptDatum { ..own_receipt(), asset_name: usd_name }),
+  )
+}
+
+test fail_receipt_datum_volume_inflated() fail {
+  spend(
+    done(),
+    CloseWithReceipt,
+    receipt_with(ReceiptDatum { ..own_receipt(), volume: amount * 3 + 1 }),
+  )
+}
+
+test fail_receipt_datum_volume_one_tranche() fail {
+  spend(
+    done(),
+    CloseWithReceipt,
+    receipt_with(ReceiptDatum { ..own_receipt(), volume: amount }),
+  )
+}
+
+/// A receipt datum with one extra field.
+type PaddedReceipt {
+  line_id: ByteArray,
+  merchant: ByteArray,
+  supplier: ByteArray,
+  asset_policy: ByteArray,
+  asset_name: ByteArray,
+  volume: Int,
+  extra: Int,
+}
+
+test fail_receipt_datum_extra_field() fail {
+  let padded =
+    PaddedReceipt {
+      line_id: lid(),
+      merchant,
+      supplier,
+      asset_policy: "",
+      asset_name: "",
+      volume: amount * 3,
+      extra: 0,
+    }
+  spend(
+    done(),
+    CloseWithReceipt,
+    close_receipt_tx(
+      done(),
+      receipt_output_with(line_addr(), receipt_value(lid()), padded),
+    ),
+  )
+}
+
+test fail_receipt_datum_hash() fail {
+  let receipt = Output { ..receipt_output(), datum: DatumHash(#"00") }
+  spend(done(), CloseWithReceipt, close_receipt_tx(done(), receipt))
+}
+
+// Receipt output address and value.
+
+test fail_receipt_output_with_stake_credential() fail {
+  let address =
+    Address {
+      payment_credential: Script(script),
+      stake_credential: Some(Inline(VerificationKey(stranger))),
+    }
+  let receipt = receipt_output_with(address, receipt_value(lid()), own_receipt())
+  spend(done(), CloseWithReceipt, close_receipt_tx(done(), receipt))
+}
+
+test fail_receipt_output_to_wallet() fail {
+  let receipt =
+    receipt_output_with(merchant_addr(), receipt_value(lid()), own_receipt())
+  spend(done(), CloseWithReceipt, close_receipt_tx(done(), receipt))
+}
+
+test fail_receipt_output_with_extra_asset() fail {
+  let receipt =
+    receipt_output_with(
+      line_addr(),
+      receipt_value(lid()) |> add(usd_policy, usd_name, 1),
+      own_receipt(),
+    )
+  spend(done(), CloseWithReceipt, close_receipt_tx(done(), receipt))
+}
+
+test fail_receipt_output_with_reference_script() fail {
+  let receipt = Output { ..receipt_output(), reference_script: Some(script) }
+  spend(done(), CloseWithReceipt, close_receipt_tx(done(), receipt))
+}
+
+// Receipt mint shape.
+
+test fail_two_receipts_minted_spend() fail {
+  let receipt =
+    receipt_output_with(
+      line_addr(),
+      receipt_value(lid()) |> add(script, receipt_name(), 1),
+      own_receipt(),
+    )
+  let tx = Transaction {
+    ..close_receipt_tx(done(), receipt),
+    mint: receipt_mint() |> add(script, receipt_name(), 1),
+  }
+  spend(done(), CloseWithReceipt, tx)
+}
+
+test fail_two_receipts_minted_policy() fail {
+  let tx = Transaction {
+    ..receipt_tx(),
+    mint: receipt_mint() |> add(script, receipt_name(), 1),
+  }
+  mint(MintReceipt, tx)
+}
+
+test fail_two_receipts_in_two_outputs() fail {
+  let tx = Transaction {
+    ..receipt_tx(),
+    outputs: [receipt_output(), ..receipt_tx().outputs],
+    mint: receipt_mint() |> add(script, receipt_name(), 1),
+  }
+  spend(done(), CloseWithReceipt, tx)
+}
+
+test fail_receipt_of_other_line_name() fail {
+  let tx = Transaction {
+    ..receipt_tx(),
+    mint: burn_one() |> add(script, line.receipt_name_of(past_a), 1),
+  }
+  mint(MintReceipt, tx)
+}
+
+test fail_receipt_without_burning_line() fail {
+  let tx = Transaction {
+    ..receipt_tx(),
+    mint: from_asset(script, receipt_name(), 1),
+  }
+  mint(MintReceipt, tx)
+}
+
+test fail_receipt_mint_without_line_input() fail {
+  let tx = Transaction {
+    ..receipt_tx(),
+    inputs: [wallet_input(seed)],
+    mint: from_asset(script, receipt_name(), 1),
+  }
+  mint(MintReceipt, tx)
+}
+
+test fail_receipt_minted_at_open() fail {
+  let tx = Transaction {
+    ..open_tx(),
+    mint: from_asset(script, lid(), 1) |> add(script, receipt_name(), 1),
+  }
+  mint(Open { seed }, tx)
+}
+
+test fail_receipt_redeemer_at_open() fail {
+  let tx = Transaction {
+    ..open_tx(),
+    mint: from_asset(script, receipt_name(), 1),
+  }
+  mint(MintReceipt, tx)
+}
+
+test fail_receipt_minted_at_claim() fail {
+  let from = active(1, t0, 0)
+  let tx = Transaction {
+    ..claim_all_tx(),
+    outputs: [receipt_output(), ..claim_all_tx().outputs],
+    mint: receipt_mint(),
+  }
+  spend(from, Claim, tx)
+}
+
+test fail_receipt_minted_at_cancel() fail {
+  let tx = Transaction {
+    ..cancel_tx(),
+    outputs: [receipt_output(), ..cancel_tx().outputs],
+    mint: receipt_mint(),
+  }
+  spend(opened(), Cancel, tx)
+}
+
+test fail_receipt_minted_at_repay() fail {
+  let tx = Transaction {
+    ..repay_tx(),
+    outputs: [receipt_output(), ..repay_tx().outputs],
+    mint: from_asset(script, receipt_name(), 1),
+  }
+  spend(active(1, t0, 0), Repay { amount: repay_amount }, tx)
+}
+
+test fail_receipt_minted_at_accept() fail {
+  let tx = Transaction {
+    ..accept_tx(),
+    mint: from_asset(script, receipt_name(), 1),
+  }
+  spend(opened(), Accept, tx)
+}
+
+test fail_receipt_minted_at_release() fail {
+  let tx = Transaction {
+    ..release_tx(accepted()),
+    mint: from_asset(script, receipt_name(), 1),
+  }
+  spend(accepted(), Release, tx)
+}
+
+// A receipt UTxO is never spendable. Its ReceiptDatum does not decode as a
+// LineDatum (the spend handler fails before any logic); even read leniently as
+// a line with its `line_id`, it lacks the line token, so every redeemer fails.
+
+test fail_receipt_datum_decodes_as_line_datum() fail {
+  let raw: Data = own_receipt()
+  expect _d: LineDatum = raw
+  True
+}
+
+fn receipt_as_line_tx(redeemer_mint: Assets) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [
+      Input { output_reference: line_ref, output: receipt_output() },
+      wallet_input(seed),
+    ],
+    outputs: [
+      tagged(supplier_addr(), from_lovelace(min_ada)),
+      tagged(merchant_addr(), from_lovelace(collateral)),
+    ],
+    mint: redeemer_mint,
+    validity_range: interval.after(t0 + period_ms),
+    extra_signatories: [merchant, supplier],
+  }
+}
+
+test fail_spend_receipt_utxo_close() fail {
+  spend(done(), Close, receipt_as_line_tx(from_asset(script, receipt_name(), -1)))
+}
+
+test fail_spend_receipt_utxo_close_with_receipt() fail {
+  spend(done(), CloseWithReceipt, receipt_as_line_tx(receipt_mint()))
+}
+
+test fail_spend_receipt_utxo_claim() fail {
+  spend(
+    active(1, t0, 0),
+    Claim,
+    receipt_as_line_tx(from_asset(script, receipt_name(), -1)),
+  )
+}
+
+test fail_spend_receipt_utxo_cancel() fail {
+  spend(
+    opened(),
+    Cancel,
+    receipt_as_line_tx(from_asset(script, receipt_name(), -1)),
+  )
+}
+
+test fail_spend_receipt_utxo_accept() fail {
+  let tx = Transaction {
+    ..receipt_as_line_tx(zero),
+    outputs: [receipt_output()],
+  }
+  spend(opened(), Accept, tx)
+}
+
+test fail_burn_receipt() fail {
+  // Burning a receipt is never a valid line burn: no line input holds it.
+  let tx = receipt_as_line_tx(from_asset(script, receipt_name(), -1))
+  mint(MintReceipt, tx)
+}
+
+// The Burn and MintReceipt policy branches burn only the token of the single
+// spent line input, whose inline datum must be a LineDatum naming it.
+
+test burn_policy_accepts_cancel() {
+  mint(Burn, cancel_tx())
+}
+
+test burn_policy_accepts_claim_and_close() {
+  mint(Burn, claim_all_tx()) && mint(Burn, close_tx(done(), [merchant]))
+}
+
+test fail_burn_redeemer_burns_receipt() fail {
+  // A receipt UTxO holds one own-policy token, but its datum is a
+  // ReceiptDatum, so the policy never burns it.
+  mint(Burn, receipt_as_line_tx(from_asset(script, receipt_name(), -1)))
+}
+
+test fail_burn_name_not_spent_line_token() fail {
+  let tx = Transaction {
+    ..close_tx(done(), [merchant]),
+    mint: from_asset(script, line.receipt_name_of(past_a), -1),
+  }
+  mint(Burn, tx)
+}
+
+test fail_burn_line_datum_names_other_token() fail {
+  // The input holds the line token but its datum names another line.
+  let d = LineDatum { ..done(), line_id: past_a }
+  let tx = Transaction {
+    ..close_tx(done(), [merchant]),
+    inputs: [line_input(d, line_value(min_ada + collateral))],
+  }
+  mint(Burn, tx)
+}
+
+test fail_burn_without_line_input() fail {
+  let tx = Transaction {
+    ..close_tx(done(), [merchant]),
+    inputs: [wallet_input(seed)],
+  }
+  mint(Burn, tx)
+}
+
+test fail_receipt_policy_from_receipt_utxo() fail {
+  // MintReceipt over a receipt UTxO (a receipt of a receipt) is rejected.
+  let tx =
+    receipt_as_line_tx(
+      from_asset(script, receipt_name(), -1)
+        |> add(script, line.receipt_name_of(receipt_name()), 1),
+    )
+  mint(MintReceipt, tx)
 }
