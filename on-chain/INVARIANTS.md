@@ -1,6 +1,6 @@
 # Creditizi on-chain invariants
 
-Spec: `docs/design.md` sections 3 to 5. Code: `validators/credit_line.ak`
+Spec: `docs/design.md` sections 3 to 5 and 8 (Layer 2 history tiers). Code: `validators/credit_line.ak`
 (thin wrapper), `lib/creditizi/line.ak` (logic), `lib/creditizi/schedule.ak`
 (arithmetic), `lib/creditizi/settings.ak` (Settings read), `lib/creditizi/types.ak`.
 Tests: `validators/credit_line.test.ak`, `lib/creditizi/schedule.test.ak`.
@@ -45,8 +45,13 @@ Tests: `validators/credit_line.test.ak`, `lib/creditizi/schedule.test.ak`.
    cannot count twice. Claim is fee free.
 6. **Frozen fee.** `fee_bps` and `treasury` are copied from Settings at Open and
    later read only from the datum. Settings is read only by Open and Release.
-7. **Collateral floor.** `collateral_bps >= 4000` is a constant in
-   `schedule.collateral_floor_bps`, checked at Open.
+7. **Collateral floor and history tiers.** `collateral_bps >= 4000` is a
+   constant in `schedule.collateral_floor_bps`, checked at Open whatever the
+   history. On top of it Open requires `collateral_bps >= tier_min_bps(k)`,
+   where `k` is the number of distinct valid receipts among the reference
+   inputs (capped at 3): 5000 for `k = 0`, 4500 for `k = 1, 2`, 4000 for
+   `k >= 3`. Tiers only lower this minimum; they never touch `A`, `N` or any
+   other field, and the supplier may always ask for more.
 8. **Close rule.** The merchant alone (no supplier signature) may Close an
    accepted line (`collateral > 0`) whenever the current tranche is settled
    (`released == 0 || repaid == A`), whatever `released` is, and Close never
@@ -58,9 +63,53 @@ Tests: `validators/credit_line.test.ak`, `lib/creditizi/schedule.test.ak`.
    `amount >= min(A - repaid, floor(A / m))`: at least one installment, or the
    exact remaining balance when it is smaller. This bounds the number of Repay
    transactions per tranche (no dust repayments).
+10. **Receipts of completion.** A receipt token has the line policy and the
+    name `blake2b_256("creditizi.receipt" ++ line_id)`; line token names hash
+    CBOR (first byte `0xd8`), so the two name spaces are disjoint barring a
+    hash collision. It is minted only under `CloseWithReceipt` (spend) together
+    with `MintReceipt` (mint):
+    - the line is fully completed (`released == N`, `repaid == A`) and accepted,
+      signed by the merchant, with the same payouts as Close;
+    - the own-policy mint is exactly `{line_id: -1, receipt_name: +1}`, and the
+      transaction has a single `credit_line` input, which holds that line token;
+    - exactly one output holds the receipt; it is at the spent line address
+      (`Script(hash)`, no stake credential), holds only ada and that token, has
+      no reference script, and its inline datum equals (as `Data`, so field by
+      field with no extra fields) `ReceiptDatum { line_id, merchant, supplier,
+      asset_policy, asset_name, volume = A * N }`.
+    Open requires its single minted token to be the seed name; Burn and
+    MintReceipt burn only the token of the single `credit_line` input, whose
+    own-policy tokens must be exactly that one unit and whose inline datum
+    must be a `LineDatum` naming it (a receipt UTxO never qualifies); every other spend redeemer requires an own-policy mint of
+    `[]` or `[line_id: -1]`, so no receipt is minted anywhere else and none is
+    ever burned. Each line id is minted and burned once, so at most one receipt
+    per line exists. A receipt UTxO is never spendable: its datum does not
+    decode as `LineDatum`, and even read leniently its `line_id` field names a
+    token the UTxO does not hold, so the line token check fails.
+11. **Valid receipt at Open.** A reference input counts only if it is at the
+    own payment credential, has an inline datum that soft casts to
+    `ReceiptDatum`, holds as own-policy tokens exactly one unit of
+    `receipt_name(datum.line_id)`, and has the new line's `merchant`,
+    `asset_policy`, `asset_name` and `volume >= A`. Distinct `line_id`s are
+    counted once; the scan stops at 3 receipts. Non-receipt reference inputs
+    are not capped, but only the Open builder (the signing supplier) chooses
+    them. Anything else (Settings, line UTxOs,
+    foreign tokens, datum hashes) is ignored, never an error.
 
 ## Threat mitigations
 
+- Receipt forgery: only own-policy tokens whose name matches their datum's
+  `line_id` count; their minting is restricted as in invariant 10. Receipts of
+  another merchant or asset, or with `volume < A`, are ignored. Duplicated
+  references count once.
+- Receipt payout diversion: the receipt output sits at the script address with
+  a `ReceiptDatum`, never the `line_id` tag at a party address, so it cannot
+  satisfy a Close payout; the one-line-input rule still holds. Its min ada is
+  funded by the transaction builder (the merchant).
+- Accepted limits (not enforced on-chain): colluding pairs can farm receipts by
+  completing real lines (cost: protocol fee on the full volume plus network
+  fees; `volume >= A` makes it scale with the new line), and receipts do not
+  measure punctuality.
 - Double satisfaction: exactly one input at the `credit_line` payment credential
   per transaction; every payment output must carry inline datum `line_id`.
 - Stake hijack: continuing output address equals the spent input address

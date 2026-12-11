@@ -21,13 +21,14 @@ A supplier opens a merchandise credit line for a merchant. The merchant locks co
 | Release | Supplier | Pays one tranche to the merchant. Only one tranche can be outstanding at a time. |
 | Repay | Merchant (or anyone) | Pays at least one installment. The fee goes to the treasury and the rest to the supplier in the same transaction. |
 | Close | Merchant | When every released tranche is fully repaid, the merchant takes back the collateral without the supplier's signature. |
+| Close with receipt (optional) | Merchant | Same as Close, allowed only when every tranche was released and fully repaid. It also mints one receipt of completion, locked forever at the script address. |
 | Claim | Supplier | If a schedule checkpoint is missed, the supplier takes `min(collateral, outstanding)`. Everything else returns to the merchant. No protocol fee is charged on claims. |
 | Cancel | Supplier | Ends a line the merchant never accepted. |
 
 Key guarantees, all enforced in the validator:
 
 - **Bounded supplier loss:** at most one tranche is outstanding, so the supplier's maximum loss per line is `tranche - collateral`.
-- **Collateral floor:** the collateral ratio can never be below 40% (`collateral_bps >= 4000`).
+- **Collateral floor:** the collateral ratio can never be below 40% (`collateral_bps >= 4000`). A new merchant needs at least 50%; receipts of completed lines lower the minimum (see *Layer 2: history tiers*).
 - **Merchant can always exit when paid up:** Close needs neither the supplier nor Settings.
 - **Settings cannot trap funds:** only Open and Release read Settings. Repay, Close, Claim and Cancel never do.
 
@@ -38,6 +39,25 @@ The full design, invariants and threat model are in [docs/design.md](docs/design
 Protocol parameters (fee, treasury address, pause switch) live in a contracts-library Settings instance controlled by a **trusted administrator**. Changes apply only to new credit lines: fee and treasury are frozen per line when it opens, and Settings is never read by repayments, closing or collateral claims, so the administrator cannot trap funds. Pausing blocks only Open and Release.
 
 Design decision: collateral claims on default charge no protocol fee; the protocol earns only on repayments.
+
+## Layer 2: history tiers
+
+A merchant who completes a line (every tranche released and fully repaid) may close it with a **receipt of completion**: a token of the `credit_line` policy, locked forever at the script address with a datum naming the line, merchant, supplier, asset and total volume. The plain Close keeps working and mints nothing.
+
+When a supplier opens a new line, it can pass the merchant's receipts as reference inputs. Receipts of the same merchant and asset with a volume at least the new tranche amount lower the minimum collateral:
+
+| Distinct valid receipts | Minimum collateral |
+|---|---|
+| 0 | 50% (5000 bps) |
+| 1 or 2 | 45% (4500 bps) |
+| 3 or more | 40% (4000 bps), the hard floor |
+
+Tiers only lower the minimum. They never change the tranche amount, the number of tranches or any other term, and the supplier can always ask for more collateral. **The minimum for a new merchant rose from 40% to 50%** with this change.
+
+Known limits, accepted by design and not enforced on-chain:
+
+- **Colluding pairs can fabricate receipts.** A merchant with a friendly or self-controlled supplier key can complete real lines to farm receipts. The cost is the protocol fee on the full volume plus network fees, and because a receipt only counts when its volume is at least the new tranche amount, farming cost scales with the size of the line it unlocks.
+- **Punctuality is not measured.** A receipt proves only that the line was completed and fully repaid, not that every installment was on time. A late merchant the supplier did not claim against still earns a receipt.
 
 ## Try it
 
@@ -87,7 +107,11 @@ cd off-chain
 npx tsx src/cli.ts credit-settings-init <fee_bps> <treasury_address>
 npx tsx src/cli.ts line-open <merchant_address> <tranche_lovelace> <tranches> <term_ms> <installments> <collateral_bps>
 npx tsx src/cli.ts line-show <line_id>
+npx tsx src/cli.ts line-close-receipt <line_id>
+npx tsx src/cli.ts receipts <merchant_address> [tranche_lovelace]
 ```
+
+`line-open` applies the history tiers: the minimum `<collateral_bps>` is 5000 for a merchant with no receipt, 4500 with 1 or 2 and 4000 with 3 or more. It looks up the merchant's valid receipts and attaches them as reference inputs automatically, and it stops with a clear error when the requested collateral is below the tier minimum. `line-close-receipt` closes a completed line (every tranche released and repaid) and mints its receipt; `receipts` lists a merchant's valid receipts, the supplier that issued each one and the resulting tier (pass the tranche amount to count only the receipts whose volume covers it, as the validator does).
 
 Other commands: `line-accept`, `line-release`, `line-repay`, `line-close`, `line-claim`, `line-cancel`.
 
@@ -99,7 +123,7 @@ Any `VITE_*` value, including a provider key, is bundled into the page and visib
 
 ## Preprod deployment (provisional)
 
-These addresses come from a **rehearsal** deployment on preprod. They are **provisional** and will be replaced by the final deployment.
+These addresses come from a **rehearsal** deployment on preprod. They are **provisional** and will be replaced by the final deployment. The rehearsal predates Layer 2 history tiers: the current validator has a different script hash, so these addresses change on the next deployment.
 
 | Item | Value |
 |---|---|
