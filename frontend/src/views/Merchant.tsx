@@ -18,11 +18,13 @@ import {
   suggestedRepayment,
   formatQuantity,
 } from "../lib/format";
+import { useT } from "../i18n";
 import { useApp } from "../state";
 import { AddressLink, LineCard, SettingsBanner } from "./shared";
 
 function MerchantLine({ view }: { view: LineView }) {
   const { run, busy } = useApp();
+  const { t, tm } = useT();
   const d = view.datum;
   const unit = assetUnitOf(d);
   const bounds = repaymentBounds(d);
@@ -48,23 +50,20 @@ function MerchantLine({ view }: { view: LineView }) {
       <p className="next">
         {canAccept(d) ? (
           <>
-            <strong>Your move:</strong> review the terms and the schedule, then accept by locking{" "}
-            {formatAsset(collateral, unit)} as collateral. You get it back when you close the line.
+            <strong>{t("next.yourMove")}</strong> {t("m.next.accept", { amount: formatAsset(collateral, unit) })}
           </>
         ) : d.released > 0n && bounds.max > 0n ? (
           <>
-            <strong>Your move:</strong> repay at least {formatAsset(bounds.min, unit)} now. Small payments also carry
-            about 1 tADA extra, the minimum ADA the ledger requires on the fee output.
+            <strong>{t("next.yourMove")}</strong> {t("m.next.repay", { amount: formatAsset(bounds.min, unit) })}
           </>
         ) : canClose(d) && d.released > 0n ? (
           <>
-            <strong>Your move:</strong> everything released is repaid. Close the line to take back your collateral
-            {canCloseWithReceipt(d) ? " and mint your receipt" : ""}.
+            <strong>{t("next.yourMove")}</strong>{" "}
+            {t("m.next.close", { receipt: canCloseWithReceipt(d) ? t("m.next.closeReceipt") : "" })}
           </>
         ) : (
           <>
-            <strong>Waiting for the supplier</strong> to release the first tranche. You can still close the line and
-            take your collateral back.
+            <strong>{t("next.waitSupplier")}</strong> {t("m.next.wait")}
           </>
         )}
       </p>
@@ -72,22 +71,22 @@ function MerchantLine({ view }: { view: LineView }) {
         <div className="stack">
           <label className="check">
             <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
-            I have reviewed the terms and the full schedule above
+            {t("m.reviewed")}
           </label>
           <button
             disabled={busy !== null || !reviewed}
             onClick={() => void run("Accept line", (c) => c.accept(view))}
           >
-            Accept and lock {formatAsset(collateral, unit)} collateral
+            {t("m.accept", { amount: formatAsset(collateral, unit) })}
           </button>
-          {!reviewed && <span className="muted">Tick the box above to enable Accept.</span>}
+          {!reviewed && <span className="muted">{t("m.tickFirst")}</span>}
         </div>
       ) : (
         <>
           {d.released > 0n && bounds.max > 0n && (
             <div className="stack">
               <label>
-                Repay ({formatAsset(bounds.min, unit)} minimum, {formatAsset(bounds.max, unit)} owed)
+                {t("m.repayLabel", { min: formatAsset(bounds.min, unit), max: formatAsset(bounds.max, unit) })}
                 <input
                   value={amountText}
                   placeholder={formatQuantity(suggested)}
@@ -97,54 +96,58 @@ function MerchantLine({ view }: { view: LineView }) {
               </label>
               {split && (
                 <p className="muted">
-                  Fee {formatBps(d.feeBps)}: {formatAsset(split.fee, unit)} to the treasury,{" "}
-                  {formatAsset(split.supplier, unit)} to the supplier.
+                  {t("m.split", {
+                    fee: formatBps(d.feeBps),
+                    toTreasury: formatAsset(split.fee, unit),
+                    toSupplier: formatAsset(split.supplier, unit),
+                  })}
                 </p>
               )}
-              {amountProblem && <p className="bad">{amountProblem}</p>}
+              {amountProblem && <p className="bad">{tm(amountProblem)}</p>}
               {amount !== null && leavesDust(d, amount) && (
                 <button className="secondary" onClick={() => setAmountText(formatQuantity(bounds.max))}>
-                  Pay the full balance ({formatAsset(bounds.max, unit)})
+                  {t("m.payFull", { amount: formatAsset(bounds.max, unit) })}
                 </button>
               )}
               <button
                 disabled={busy !== null || amount === null || amountProblem !== null}
                 onClick={() => amount !== null && void run("Repay", (c) => c.repay(view, amount!))}
               >
-                Repay
+                {t("m.repay")}
               </button>
             </div>
           )}
           {canCloseWithReceipt(d) && (
             <label className="check">
               <input type="checkbox" checked={withReceipt} onChange={(e) => setWithReceipt(e.target.checked)} />
-              Mint a receipt of completion when closing (it lowers the collateral of your future lines; untick if
-              you do not want one)
+              {t("m.mintReceipt")}
             </label>
           )}
           {canClose(d) && !canCloseWithReceipt(d) && d.collateral > 0n && (
-            <p className="muted">{receiptBlocker(d)}</p>
+            <p className="muted">{tm(receiptBlocker(d) ?? "")}</p>
           )}
           <button
             className={canClose(d) && d.released > 0n ? "" : "secondary"}
             disabled={busy !== null || !canClose(d)}
-            title={canClose(d) ? "Close and take back everything in the line" : "Repay every released tranche first"}
+            title={canClose(d) ? t("m.closeTitle") : t("m.closeBlockedTitle")}
             onClick={() =>
               void (canCloseWithReceipt(d) && withReceipt
                 ? run("Close with receipt", (c) => c.closeWithReceipt(view))
                 : closeEndsEarly(d) &&
                     !window.confirm(
-                      `Close for good? ${d.trancheCount - d.released} of ${d.trancheCount} tranches were never ` +
-                        "released, and this line will not mint a receipt.",
+                      t("m.closeConfirm", {
+                        left: (d.trancheCount - d.released).toString(),
+                        count: d.trancheCount.toString(),
+                      }),
                     )
                   ? Promise.resolve(false)
                   : run("Close line", (c) => c.close(view)))
             }
           >
-            {canCloseWithReceipt(d) && withReceipt ? "Close and mint receipt" : "Close line"}
+            {canCloseWithReceipt(d) && withReceipt ? t("m.closeReceipt") : t("m.close")}
           </button>
-          {!canClose(d) && <span className="muted">Close needs every released tranche fully repaid.</span>}
-          {busy !== null && <span className="muted">Buttons are paused while a transaction is in progress.</span>}
+          {!canClose(d) && <span className="muted">{t("m.closeNeeds")}</span>}
+          {busy !== null && <span className="muted">{t("m.paused")}</span>}
         </>
       )}
     </LineCard>
@@ -155,6 +158,7 @@ function MyReceipts({ keyHash }: { keyHash: string }) {
   const { contract, lines } = useApp();
   const [receipts, setReceipts] = useState<ReceiptView[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const { t } = useT();
   // Re-read when the line list changes (a close with receipt adds one).
   useEffect(() => {
     if (!contract) return;
@@ -169,28 +173,25 @@ function MyReceipts({ keyHash }: { keyHash: string }) {
   }, [contract, keyHash, lines]);
   const floor = tierMinBps(receipts.length);
   const tiers = [
-    { bps: tierMinBps(0), label: "No receipts" },
-    { bps: tierMinBps(1), label: "1 or 2 receipts" },
-    { bps: tierMinBps(3), label: "3 or more" },
+    { bps: tierMinBps(0), label: t("r.tier0") },
+    { bps: tierMinBps(1), label: t("r.tier1") },
+    { bps: tierMinBps(3), label: t("r.tier3") },
   ];
   return (
     <section className="panel">
       <div className="history">
         <div>
-          <p className="eyebrow">Your history</p>
-          <h3>My receipts ({receipts.length})</h3>
-          <p className="muted">
-            Each receipt of a completed line lowers the collateral of your next lines: 45% with 1 or 2, 40% with 3.
-            Today a supplier may ask you for as little as {floor / 100}%.
-          </p>
+          <p className="eyebrow">{t("r.eyebrow")}</p>
+          <h3>{t("r.title", { n: receipts.length })}</h3>
+          <p className="muted">{t("r.text", { floor: floor / 100 })}</p>
         </div>
-        <ol className="tiers" aria-label="Collateral by history">
-          {tiers.map((t) => (
-            <li key={t.label} className={t.bps === floor ? "current" : ""} aria-current={t.bps === floor ? "true" : undefined}>
-              <strong>{t.bps / 100}%</strong>
+        <ol className="tiers" aria-label={t("r.tiers")}>
+          {tiers.map((tier) => (
+            <li key={tier.label} className={tier.bps === floor ? "current" : ""} aria-current={tier.bps === floor ? "true" : undefined}>
+              <strong>{tier.bps / 100}%</strong>
               <span>
-                {t.label}
-                {t.bps === floor ? " (you)" : ""}
+                {tier.label}
+                {tier.bps === floor ? t("r.you") : ""}
               </span>
             </li>
           ))}
@@ -198,30 +199,30 @@ function MyReceipts({ keyHash }: { keyHash: string }) {
       </div>
       {error && (
         <div className="notice bad">
-          <p>Your receipts could not be read right now. Press Refresh in a moment.</p>
+          <p>{t("r.error")}</p>
           <details>
-            <summary>Technical detail</summary>
+            <summary>{t("detail.title")}</summary>
             {error}
           </details>
         </div>
       )}
       {receipts.length === 0 && !error && (
-        <p className="muted">No receipts yet. Close a fully repaid line with the receipt box ticked to earn one.</p>
+        <p className="muted">{t("r.none")}</p>
       )}
       <ul className="receipts">
         {receipts.map((r) => (
           <li key={r.lineId} className="receipt">
             <div className="amount">{formatAsset(r.datum.volume)}</div>
-            <span className="muted">volume of a completed line</span>
+            <span className="muted">{t("r.volume")}</span>
             <dl>
               <div>
-                <dt>Issued by supplier</dt>
+                <dt>{t("r.issuedBy")}</dt>
                 <dd title={r.supplier}>
                   <code>{shorten(r.supplier)}</code>
                 </dd>
               </div>
               <div>
-                <dt>Line</dt>
+                <dt>{t("r.line")}</dt>
                 <dd title={r.lineId}>
                   <code>{shorten(r.lineId)}</code>
                 </dd>
@@ -236,14 +237,12 @@ function MyReceipts({ keyHash }: { keyHash: string }) {
 
 export function MerchantView() {
   const { wallet, lines, loading, refresh } = useApp();
+  const { t } = useT();
   if (!wallet) {
     return (
       <section className="panel empty">
-        <h3>Connect the merchant account</h3>
-        <p className="muted">
-          Connect the wallet whose address the supplier used when opening the line. Your lines, your receipts and the
-          collateral you qualify for appear here.
-        </p>
+        <h3>{t("m.connect.title")}</h3>
+        <p className="muted">{t("m.connect.text")}</p>
       </section>
     );
   }
@@ -252,31 +251,32 @@ export function MerchantView() {
   return (
     <>
       <p className="whoami">
-        Connected as <strong>{wallet.name}</strong> <AddressLink address={wallet.address} head={12} tail={6} />, acting
-        as <strong>merchant</strong>.
+        {t("who.connectedAs")} <strong>{wallet.name}</strong>{" "}
+        <AddressLink address={wallet.address} head={12} tail={6} />, {t("who.acting")}{" "}
+        <strong>{t("who.role.merchant")}</strong>.
       </p>
       {asSupplier > 0 && (
         <div className="banner" role="note">
-          This account is the supplier of {asSupplier} line{asSupplier === 1 ? "" : "s"}. Open the Supplier tab to act on{" "}
-          {asSupplier === 1 ? "it" : "them"}.
+          {t("m.otherRole", {
+            n: asSupplier,
+            s: asSupplier === 1 ? "" : "s",
+            it: t(asSupplier === 1 ? "it.one" : "it.many"),
+          })}
         </div>
       )}
       <SettingsBanner />
       <section>
         <div className="row section-head">
-          <h3>Lines where I am the merchant ({mine.length})</h3>
+          <h3>{t("m.lines", { n: mine.length })}</h3>
           <button className="secondary" onClick={() => void refresh()} disabled={loading}>
-            {loading ? "Loading..." : "Refresh"}
+            {loading ? t("loading") : t("refresh")}
           </button>
         </div>
-        {loading && mine.length === 0 && <p className="muted">Reading your lines from the blockchain...</p>}
+        {loading && mine.length === 0 && <p className="muted">{t("m.reading")}</p>}
         {mine.length === 0 && !loading && (
           <div className="empty">
-            <p>No open lines for this wallet.</p>
-            <p className="muted">
-              Lines appear here when a supplier opens one to your address, and leave when you close them. If you expected
-              one, check that this is the account the supplier used, then press Refresh.
-            </p>
+            <p>{t("m.empty.title")}</p>
+            <p className="muted">{t("m.empty.text")}</p>
           </div>
         )}
         {mine.map((l) => (

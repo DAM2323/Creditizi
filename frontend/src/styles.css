@@ -70,6 +70,10 @@ button:focus-visible, a:focus-visible { box-shadow: 0 0 0 5px rgba(8, 127, 96, 0
 .chip.wallet button { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
 .top .connect { display: flex; gap: 8px; flex-wrap: wrap; }
 .top .connect img { vertical-align: middle; }
+.lang { display: inline-flex; gap: 2px; padding: 3px; background: #ebe7dd; border-radius: 999px; }
+.lang button { min-height: 28px; padding: 2px 10px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-2); font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; }
+.lang button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.7); }
+.lang button.active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(11, 31, 58, 0.12); }
 
 /* ---------- Buttons ---------- */
 button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--control-h); padding: 10px 18px; border-radius: 12px; border: 1px solid transparent; background: var(--primary); color: var(--primary-ink); font: inherit; font-weight: 650; line-height: 1.2; cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease; }

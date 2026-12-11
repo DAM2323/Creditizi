@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { LangProvider, useT } from "./i18n";
+
 import { AppProvider, useApp } from "./state";
 import { formatBps, shorten } from "./lib/format";
 import { classifyBrowserKey, KOIOS_SIGNUP_URL } from "./lib/reachability";
@@ -8,7 +10,6 @@ import { SupplierView } from "./views/Supplier";
 
 type Tab = "supplier" | "merchant";
 
-const ROLE_LABEL: Record<Tab, string> = { supplier: "Supplier", merchant: "Merchant" };
 
 function Logo() {
   return (
@@ -20,22 +21,42 @@ function Logo() {
   );
 }
 
+function LangSwitch() {
+  const { lang, setLang, t } = useT();
+  return (
+    <span className="lang" role="group" aria-label={t("lang.label")}>
+      {(["en", "es"] as const).map((l) => (
+        <button
+          key={l}
+          className={lang === l ? "active" : ""}
+          aria-pressed={lang === l}
+          lang={l}
+          onClick={() => setLang(l)}
+        >
+          {l.toUpperCase()}
+        </button>
+      ))}
+    </span>
+  );
+}
+
 function ProviderChip() {
   const { config, providerIssue, hasBrowserKey, forgetBrowserKey } = useApp();
+  const { t, tm } = useT();
   if (!config || config.missing.length > 0) return null;
   const kind = config.provider?.kind === "blockfrost" ? "Blockfrost" : "Koios";
   const [cls, text] = providerIssue
-    ? ["warn", `${kind}: token needed`]
+    ? ["warn", t("top.token.needed", { kind })]
     : hasBrowserKey
-      ? ["ok", `${kind} token saved`]
-      : ["ok", `${kind} connected`];
+      ? ["ok", t("top.token.saved", { kind })]
+      : ["ok", t("top.token.connected", { kind })];
   return (
-    <span className={`chip ${cls}`} title={providerIssue ? providerIssue.reason : undefined}>
+    <span className={`chip ${cls}`} title={providerIssue ? tm(providerIssue.reason) : undefined}>
       <span className="dot" aria-hidden="true" />
       {text}
       {hasBrowserKey && !providerIssue && (
-        <button className="link" onClick={forgetBrowserKey} title="Remove the token from this browser">
-          forget
+        <button className="link" onClick={forgetBrowserKey} title={t("top.token.forgetTitle")}>
+          {t("top.token.forget")}
         </button>
       )}
     </span>
@@ -44,6 +65,7 @@ function ProviderChip() {
 
 function Header({ tab }: { tab: Tab }) {
   const { wallet, wallets, connect, disconnect, config } = useApp();
+  const { t } = useT();
   return (
     <header className="top">
       <div className="top-inner">
@@ -53,27 +75,28 @@ function Header({ tab }: { tab: Tab }) {
         </h1>
         <span className="pill net">{config?.network ?? "..."}</span>
         <div className="spacer" />
+        <LangSwitch />
         <ProviderChip />
         {wallet ? (
           <span className="chip wallet ok" title={wallet.address}>
             <span className="dot" aria-hidden="true" />
             {wallet.name}
-            <span className="role">{ROLE_LABEL[tab]}</span>
+            <span className="role">{t(`role.${tab}`)}</span>
             <span className="mono">{shorten(wallet.address, 10, 6)}</span>
             <button className="secondary" onClick={disconnect}>
-              Disconnect
+              {t("top.disconnect")}
             </button>
           </span>
         ) : wallets.length === 0 ? (
           <span className="chip warn">
             <span className="dot" aria-hidden="true" />
-            No Cardano wallet found
+            {t("top.noWallet")}
           </span>
         ) : (
           <span className="connect">
             {wallets.map((w) => (
               <button key={w.id} onClick={() => void connect(w.id, w.name)}>
-                <img src={w.icon} alt="" width={18} height={18} /> Connect {w.name}
+                <img src={w.icon} alt="" width={18} height={18} /> {t("top.connect", { name: w.name })}
               </button>
             ))}
           </span>
@@ -84,18 +107,17 @@ function Header({ tab }: { tab: Tab }) {
 }
 
 function TxPanel({ busy }: { busy: string }) {
+  const { t, tm } = useT();
   const confirming = busy.includes("waiting for the transaction to be confirmed");
-  const steps = ["Sign in your wallet", "Send to the network", "Wait for confirmation"];
+  const steps = [t("tx.step.sign"), t("tx.step.send"), t("tx.step.confirm")];
   const current = confirming ? 2 : 0;
   return (
     <section className="panel txpanel" aria-live="polite">
       <div className="row">
         <span className="spinner" aria-hidden="true" />
         <div>
-          <h3>Transaction in progress</h3>
-          <p className="muted">
-            Working on: {busy}. Confirm in your wallet if asked. Other actions stay disabled until it is confirmed.
-          </p>
+          <h3>{t("tx.title")}</h3>
+          <p className="muted">{t("tx.working", { busy: tm(busy) })}</p>
         </div>
       </div>
       <ol className="txsteps">
@@ -112,15 +134,16 @@ function TxPanel({ busy }: { busy: string }) {
 
 function Notices() {
   const { error, clearError, notices, busy } = useApp();
+  const { t, tm } = useT();
   return (
     <>
       {busy && <TxPanel busy={busy} />}
       {error && (
         <div className="banner bad" role="alert">
           <div>
-            <strong>That did not go through.</strong> {error}{" "}
+            <strong>{t("err.title")}</strong> {tm(error)}{" "}
             <button className="link" onClick={clearError}>
-              dismiss
+              {t("err.dismiss")}
             </button>
           </div>
         </div>
@@ -128,7 +151,7 @@ function Notices() {
       {notices.map((n) => (
         <div className="banner ok" key={n.txHash}>
           <span>
-            <strong>{n.label}</strong> submitted:{" "}
+            <strong>{tm(n.label)}</strong> {t("notice.submitted")}{" "}
             <a href={n.url} target="_blank" rel="noreferrer" className="mono">
               {shorten(n.txHash, 12, 8)}
             </a>
@@ -142,6 +165,7 @@ function Notices() {
 function KeyForm() {
   const { config, saveBrowserKey } = useApp();
   const [key, setKey] = useState("");
+  const { t } = useT();
   if (!config) return null;
   const kind = classifyBrowserKey(key, config.network)?.kind;
   return (
@@ -154,7 +178,7 @@ function KeyForm() {
     >
       <div className="field-row">
       <label>
-        Paste your free Koios {config.network} token (stored only in this browser)
+        {t("key.label", { network: config.network })}
         <input
           value={key}
           onChange={(e) => setKey(e.target.value)}
@@ -165,16 +189,16 @@ function KeyForm() {
         />
       </label>
       <button type="submit" disabled={!kind}>
-        Use it
+        {t("key.use")}
       </button>
       </div>
-      {key !== "" && !kind && <div className="field-note bad">This does not look like a {config.network} token yet.</div>}
+      {key !== "" && !kind && <div className="field-note bad">{t("key.notYet", { network: config.network })}</div>}
       <div className="muted">
-        Get one at{" "}
+        {t("key.getOne")}{" "}
         <a href={KOIOS_SIGNUP_URL} target="_blank" rel="noreferrer">
           koios.rest
         </a>{" "}
-        (free plan, {config.network}). Already have a Blockfrost {config.network} project id? It works here too.
+        {t("key.getOneTail", { network: config.network })}
       </div>
     </form>
   );
@@ -183,31 +207,31 @@ function KeyForm() {
 function ProviderBanner() {
   const { config, providerIssue, retryProvider, forgetBrowserKey, hasBrowserKey } = useApp();
   const [now, setNow] = useState(Date.now());
+  const { t, tm } = useT();
   useEffect(() => {
     if (!providerIssue) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [providerIssue]);
   if (!config || !providerIssue) return null;
-  const which = config.provider?.kind === "blockfrost" ? "Blockfrost project id" : "Koios token";
+  const which = t(config.provider?.kind === "blockfrost" ? "prov.which.blockfrost" : "prov.which.koios");
   const seconds = Math.max(0, Math.ceil((providerIssue.retryAt - now) / 1000));
   return (
     <div className="banner warn" role="alert">
       <div>
-        <strong>The app cannot read the blockchain right now.</strong> Without it, it cannot show the protocol
-        settings or your credit lines. A free Koios token fixes this in most cases. Trying again in {seconds} s.{" "}
+        <strong>{t("prov.title")}</strong> {t("prov.body", { seconds })}{" "}
         <button className="secondary" onClick={retryProvider}>
-          Retry now
+          {t("prov.retry")}
         </button>{" "}
         {hasBrowserKey && (
           <button className="link" onClick={forgetBrowserKey}>
-            forget the {which} stored in this browser
+            {t("prov.forget", { which })}
           </button>
         )}
       </div>
       <details>
-        <summary>Technical detail</summary>
-        {providerIssue.reason} (attempt {providerIssue.attempt + 1})
+        <summary>{t("detail.title")}</summary>
+        {tm(providerIssue.reason)} {t("prov.attempt", { n: providerIssue.attempt + 1 })}
       </details>
       <KeyForm />
     </div>
@@ -218,47 +242,48 @@ type Step = { title: string; status: "done" | "todo" | "warn"; detail: string };
 
 function GetStarted({ tab, across = false }: { tab: Tab; across?: boolean }) {
   const { config, providerIssue, hasBrowserKey, wallet, wallets } = useApp();
+  const { t } = useT();
   if (!config) return null;
   const provider = config.provider;
   const chain: Step = providerIssue
-    ? { title: "Koios token", status: "warn", detail: "Paste a free Koios token in the box above." }
+    ? { title: t("start.token"), status: "warn", detail: t("start.token.warn") }
     : {
-        title: "Koios token",
+        title: t("start.token"),
         status: "done",
         detail: hasBrowserKey
-          ? `Using the ${provider?.kind === "blockfrost" ? "Blockfrost id" : "Koios token"} saved in this browser.`
+          ? t("start.token.saved", {
+              kind: t(provider?.kind === "blockfrost" ? "start.token.kind.blockfrost" : "start.token.kind.koios"),
+            })
           : provider?.kind === "blockfrost"
-            ? "Connected through Blockfrost."
+            ? t("start.token.blockfrost")
             : provider?.kind === "koios" && provider.token
-              ? "Connected through Koios with a token."
-              : "Connected through Koios.",
+              ? t("start.token.koiosToken")
+              : t("start.token.koios"),
       };
   const walletStep: Step = wallet
     ? wallet.networkId !== 0
-      ? { title: "Lace wallet", status: "warn", detail: `${wallet.name} is on mainnet. Switch it to ${config.network}.` }
-      : { title: "Lace wallet", status: "done", detail: `${wallet.name} ${shorten(wallet.address, 12, 6)}` }
+      ? {
+          title: t("start.wallet"),
+          status: "warn",
+          detail: t("start.wallet.mainnet", { name: wallet.name, network: config.network }),
+        }
+      : { title: t("start.wallet"), status: "done", detail: `${wallet.name} ${shorten(wallet.address, 12, 6)}` }
     : {
-        title: "Lace wallet",
+        title: t("start.wallet"),
         status: "todo",
-        detail:
-          wallets.length === 0
-            ? "Install Lace (or Eternl), switch it to preprod and reload this page."
-            : "Connect it with the button at the top right.",
+        detail: wallets.length === 0 ? t("start.wallet.install") : t("start.wallet.connect"),
       };
   const role: Step = wallet
     ? {
-        title: "Role",
+        title: t("start.role"),
         status: "done",
-        detail:
-          tab === "supplier"
-            ? "Supplier: open lines, release tranches, claim on default."
-            : "Merchant: accept lines, repay and close.",
+        detail: tab === "supplier" ? t("start.role.supplier") : t("start.role.merchant"),
       }
-    : { title: "Role", status: "todo", detail: "Then pick Merchant or Supplier below." };
+    : { title: t("start.role"), status: "todo", detail: t("start.role.todo") };
   const steps = [chain, walletStep, role];
   if (across && steps.every((st) => st.status === "done")) return null;
   return (
-    <ol className={across ? "steps across" : "steps"} aria-label="Getting started">
+    <ol className={across ? "steps across" : "steps"} aria-label={t("start.aria")}>
       {steps.map((st, i) => (
         <li key={st.title} className={`step ${st.status}`}>
           <span className="step-mark" aria-hidden="true">
@@ -274,55 +299,47 @@ function GetStarted({ tab, across = false }: { tab: Tab; across?: boolean }) {
   );
 }
 
+/** Contract action names: shown as they are in every language. */
+const HOW_STEPS = ["Open", "Accept", "Release", "Repay", "Close"] as const;
+
 function Hero({ tab }: { tab: Tab }) {
   const { params } = useApp();
+  const { t } = useT();
   return (
     <>
       <section className="hero">
         <div className="hero-copy">
-          <p className="eyebrow">Trade credit on Cardano</p>
-          <h2>Credit between suppliers and merchants, with the rules on chain.</h2>
-          <p className="lead">
-            A supplier lends stock money in tranches. The merchant locks part of it as collateral, repays in
-            installments and gets the collateral back. Every completed line earns a receipt that lowers the next one.
-          </p>
+          <p className="eyebrow">{t("home.eyebrow")}</p>
+          <h2>{t("home.title")}</h2>
+          <p className="lead">{t("home.lead")}</p>
           <div className="figures">
             <div className="figure">
-              <strong>50% to 40%</strong>
-              <span>Collateral falls as the merchant completes lines</span>
+              <strong>{t("home.fig1")}</strong>
+              <span>{t("home.fig1.text")}</span>
             </div>
             <div className="figure">
-              <strong className="num">{params ? formatBps(params.feeBps) : "Fixed"}</strong>
-              <span>Protocol fee per repayment, frozen when a line opens</span>
+              <strong className="num">{params ? formatBps(params.feeBps) : t("home.fig2.fixed")}</strong>
+              <span>{t("home.fig2.text")}</span>
             </div>
             <div className="figure">
-              <strong>1 tranche</strong>
-              <span>Most a supplier has out on a line, minus collateral</span>
+              <strong>{t("home.fig3")}</strong>
+              <span>{t("home.fig3.text")}</span>
             </div>
           </div>
         </div>
         <div className="panel started">
-          <h3>Get started</h3>
+          <h3>{t("start.title")}</h3>
           <GetStarted tab={tab} />
         </div>
       </section>
-      <h3 className="section-head">How a credit line works</h3>
+      <h3 className="section-head">{t("home.how")}</h3>
       <ol className="how">
-        <li>
-          <strong>Open</strong>The supplier sets the amount, tranches, term and collateral.
-        </li>
-        <li>
-          <strong>Accept</strong>The merchant reviews the terms and locks the collateral.
-        </li>
-        <li>
-          <strong>Release</strong>The supplier sends the first tranche to the merchant.
-        </li>
-        <li>
-          <strong>Repay</strong>The merchant pays the installments before each checkpoint.
-        </li>
-        <li>
-          <strong>Close</strong>The merchant takes the collateral back and earns a receipt.
-        </li>
+        {HOW_STEPS.map((step) => (
+          <li key={step}>
+            <strong>{step}</strong>
+            {t(`how.${step.toLowerCase()}`)}
+          </li>
+        ))}
       </ol>
     </>
   );
@@ -330,17 +347,18 @@ function Hero({ tab }: { tab: Tab }) {
 
 function Body({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const { config, wallet } = useApp();
-  if (config === null) return <p className="muted">Loading configuration...</p>;
+  const { t } = useT();
+  if (config === null) return <p className="muted">{t("config.loading")}</p>;
   if (config.missing.length > 0) {
     return (
       <div className="banner warn">
-        <strong>Configuration incomplete.</strong> Set in the environment (see frontend/.env.example):
+        <strong>{t("config.incomplete")}</strong> {t("config.set")}
         <ul>
           {config.missing.map((m) => (
             <li key={m}>{m}</li>
           ))}
         </ul>
-        Then restart <code>just frontend</code>.
+        {t("config.restart")} <code>just frontend</code>.
       </div>
     );
   }
@@ -348,10 +366,10 @@ function Body({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
     <>
       <ProviderBanner />
       {wallet ? <GetStarted tab={tab} across /> : <Hero tab={tab} />}
-      <nav className="seg" aria-label="Role">
-        {(["merchant", "supplier"] as Tab[]).map((t) => (
-          <button key={t} className={tab === t ? "active" : ""} aria-pressed={tab === t} onClick={() => setTab(t)}>
-            {ROLE_LABEL[t]}
+      <nav className="seg" aria-label={t("role.selector")}>
+        {(["merchant", "supplier"] as Tab[]).map((r) => (
+          <button key={r} className={tab === r ? "active" : ""} aria-pressed={tab === r} onClick={() => setTab(r)}>
+            {t(`role.${r}`)}
           </button>
         ))}
       </nav>
@@ -365,11 +383,13 @@ function Body({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
 export function App() {
   const [tab, setTab] = useState<Tab>("supplier");
   return (
-    <AppProvider>
-      <Header tab={tab} />
-      <main>
-        <Body tab={tab} setTab={setTab} />
-      </main>
-    </AppProvider>
+    <LangProvider>
+      <AppProvider>
+        <Header tab={tab} />
+        <main>
+          <Body tab={tab} setTab={setTab} />
+        </main>
+      </AppProvider>
+    </LangProvider>
   );
 }

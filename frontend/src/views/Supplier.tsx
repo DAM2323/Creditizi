@@ -21,6 +21,7 @@ import {
   scheduleStatus,
   shorten,
 } from "../lib/format";
+import { useT } from "../i18n";
 import { useApp } from "../state";
 import { AddressLink, LineCard, SettingsBanner } from "./shared";
 
@@ -28,6 +29,7 @@ type Unit = "minutes" | "hours" | "days";
 
 function OpenForm() {
   const { params, run, busy, config, contract } = useApp();
+  const { t, tm } = useT();
   const [merchant, setMerchant] = useState("");
   const [amount, setAmount] = useState("100");
   const [count, setCount] = useState("3");
@@ -61,8 +63,8 @@ function OpenForm() {
     let cancelled = false;
     void contract
       .merchantTier({ merchant: address, minVolume: trancheAmountForTier })
-      .then((t) => {
-        if (!cancelled) setTier(t);
+      .then((found) => {
+        if (!cancelled) setTier(found);
       })
       .catch((e) => {
         if (!cancelled) setTierError(e instanceof Error ? e.message : String(e));
@@ -120,27 +122,27 @@ function OpenForm() {
     try {
       paymentKeyHash(address);
       addressNote = address.startsWith("addr_test")
-        ? { ok: true, text: "Valid preprod address." }
-        : { ok: false, text: "This looks like a mainnet address. Use the merchant's preprod address." };
+        ? { ok: true, text: t("s.addr.ok") }
+        : { ok: false, text: t("s.addr.mainnet") };
     } catch {
-      addressNote = { ok: false, text: "This is not a valid Cardano address yet. Paste the merchant's full address." };
+      addressNote = { ok: false, text: t("s.addr.bad") };
     }
   }
   const why: string[] = [];
-  if (busy !== null) why.push("A transaction is in progress.");
-  if (paused) why.push("The protocol is paused: new lines cannot be opened.");
-  if (address === "") why.push("Enter the merchant's address.");
-  if (!parsed.ok) why.push(`Fix the form: ${parsed.error}`);
-  if (!params) why.push("Waiting for the protocol settings.");
+  if (busy !== null) why.push(t("s.why.busy"));
+  if (paused) why.push(t("s.why.paused"));
+  if (address === "") why.push(t("s.why.address"));
+  if (!parsed.ok) why.push(t("s.why.form", { error: tm(parsed.error) }));
+  if (!params) why.push(t("s.why.params"));
   const collateralAmount = parsed.ok ? requiredCollateral(parsed.trancheAmount, BigInt(parsed.collateralBps)) : null;
   return (
     <div className="supplier-grid">
       <section className="panel">
-        <h3>Open a credit line</h3>
-        <p className="muted">Set the terms. The merchant reviews them and accepts from their own wallet.</p>
+        <h3>{t("s.form.title")}</h3>
+        <p className="muted">{t("s.form.lead")}</p>
         <div className="grid">
           <label className="wide">
-            Merchant address
+            {t("s.f.merchant")}
             <input
               value={merchant}
               onChange={(e) => setMerchant(e.target.value)}
@@ -150,34 +152,34 @@ function OpenForm() {
             {addressNote && <span className={`field-note ${addressNote.ok ? "ok" : "bad"}`}>{addressNote.text}</span>}
           </label>
           <label>
-            Asset
+            {t("s.f.asset")}
             <input value="tADA" disabled />
           </label>
           <label>
-            Tranche amount (tADA)
+            {t("s.f.amount")}
             <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
           </label>
           <label>
-            Number of tranches
+            {t("s.f.count")}
             <input value={count} onChange={(e) => setCount(e.target.value)} inputMode="numeric" />
           </label>
           <label>
-            Term per tranche
+            {t("s.f.term")}
             <span className="inline">
               <input value={term} onChange={(e) => setTerm(e.target.value)} inputMode="decimal" />
               <select value={unit} onChange={(e) => setUnit(e.target.value as Unit)}>
-                <option value="minutes">minutes</option>
-                <option value="hours">hours</option>
-                <option value="days">days</option>
+                <option value="minutes">{t("unit.minutes")}</option>
+                <option value="hours">{t("unit.hours")}</option>
+                <option value="days">{t("unit.days")}</option>
               </select>
             </span>
           </label>
           <label>
-            Installments per tranche
+            {t("s.f.installments")}
             <input value={installments} onChange={(e) => setInstallments(e.target.value)} inputMode="numeric" />
           </label>
           <label>
-            Collateral (% of tranche, min {minBps / 100})
+            {t("s.f.collateral", { min: minBps / 100 })}
             <input
               value={collateral}
               onChange={(e) => setCollateral(e.target.value)}
@@ -188,23 +190,23 @@ function OpenForm() {
         {tier && (
           <div className={`notice ${tier.receipts.length > 0 ? "ok" : "pending"}`}>
             <p>
-              Merchant history: {tier.receipts.length} valid receipt{tier.receipts.length === 1 ? "" : "s"}{" "}
-              (3 count at most). This merchant may go as low as {tier.minBps / 100}% (50% with none, 45% with 1 or 2,
-              40% with 3). The field stays at what you enter; lower it only if you accept the larger exposure.
+              {t("s.history", {
+                n: tier.receipts.length,
+                s: tier.receipts.length === 1 ? "" : "s",
+                min: tier.minBps / 100,
+              })}
             </p>
             {tier.receipts.length > 0 && (
               <ul>
                 {tier.receipts.map((r) => (
                   <li key={r.lineId}>
-                    Issued by supplier{" "}
-                    <span title={r.supplier}>
-                      <code>{shorten(r.supplier)}</code>
+                    <span title={`${r.supplier} / ${r.lineId}`}>
+                      {t("s.historyItem", {
+                        supplier: shorten(r.supplier),
+                        line: shorten(r.lineId),
+                        volume: formatAsset(r.datum.volume),
+                      })}
                     </span>
-                    , line{" "}
-                    <span title={r.lineId}>
-                      <code>{shorten(r.lineId)}</code>
-                    </span>
-                    , volume {formatAsset(r.datum.volume)}
                   </li>
                 ))}
               </ul>
@@ -213,55 +215,55 @@ function OpenForm() {
         )}
         {tierError && (
           <div className="notice bad">
-            <p>The merchant's history could not be read, so the 50% minimum applies.</p>
+            <p>{t("s.tierError")}</p>
             <details>
-              <summary>Technical detail</summary>
+              <summary>{t("detail.title")}</summary>
               {tierError}
             </details>
           </div>
         )}
         {params && (
           <p className="muted">
-            Frozen at open from Settings: fee {formatBps(params.feeBps)}, treasury{" "}
+            {t("s.frozen", { fee: formatBps(params.feeBps) })}{" "}
             <AddressLink address={params.treasury} />.
           </p>
         )}
       </section>
       <aside className="aside">
-        <section className="dark" aria-label="Summary">
-          <h3>Summary</h3>
+        <section className="dark" aria-label={t("s.summary")}>
+          <h3>{t("s.summary")}</h3>
           {parsed.ok ? (
             <>
               <p className="big">{formatAsset(parsed.trancheAmount * BigInt(parsed.trancheCount))}</p>
               <dl>
                 <div>
-                  <dt>Tranches</dt>
+                  <dt>{t("s.sum.tranches")}</dt>
                   <dd>
                     {parsed.trancheCount} x {formatAsset(parsed.trancheAmount)}
                   </dd>
                 </div>
                 <div>
-                  <dt>Term per tranche</dt>
+                  <dt>{t("s.sum.term")}</dt>
                   <dd>{formatDuration(parsed.termMs)}</dd>
                 </div>
                 <div>
-                  <dt>Installments</dt>
+                  <dt>{t("s.sum.installments")}</dt>
                   <dd>{parsed.inst}</dd>
                 </div>
                 <div>
-                  <dt>Required collateral</dt>
+                  <dt>{t("s.sum.collateral")}</dt>
                   <dd>
                     {formatAsset(collateralAmount!)} ({parsed.collateralBps / 100}%)
                   </dd>
                 </div>
                 <div>
-                  <dt>Most at risk per line</dt>
+                  <dt>{t("s.sum.risk")}</dt>
                   <dd>{formatAsset(parsed.trancheAmount - collateralAmount!)}</dd>
                 </div>
               </dl>
             </>
           ) : (
-            <p className="bad">{parsed.error}</p>
+            <p className="bad">{tm(parsed.error)}</p>
           )}
           <button
             disabled={disabled}
@@ -280,29 +282,29 @@ function OpenForm() {
               })
             }
           >
-            {busy === "Open line" ? "Working..." : "Open line"}
+            {busy === "Open line" ? t("s.working") : t("s.open")}
           </button>
           {disabled && why.length > 0 && (
-            <ul className="reasons" aria-label="Why Open line is disabled">
+            <ul className="reasons" aria-label={t("s.why.aria")}>
               {why.map((w) => (
                 <li key={w}>{w}</li>
               ))}
             </ul>
           )}
-          <p className="muted">Network: {config?.network}</p>
+          <p className="muted">{t("s.network", { network: config?.network ?? "" })}</p>
         </section>
         {preview && (
-          <section className="panel" aria-label="Payment schedule">
-            <h3>Payment schedule per tranche</h3>
-            <p className="muted">There is no grace period: each installment is due the moment its checkpoint passes.</p>
+          <section className="panel" aria-label={t("s.schedule.aria")}>
+            <h3>{t("s.schedule")}</h3>
+            <p className="muted">{t("s.noGrace")}</p>
             <ol className="timeline">
               {preview.map((r) => (
                 <li key={r.index}>
                   <span>
-                    <strong>T + {formatDuration(r.offsetMs)}</strong> after release
+                    <strong>T + {formatDuration(r.offsetMs)}</strong> {t("s.after")}
                   </span>
                   <span className="num due">{formatAsset(r.due)}</span>
-                  <span className="num total">{formatAsset(r.required)} repaid in total by then</span>
+                  <span className="num total">{t("s.totalBy", { amount: formatAsset(r.required) })}</span>
                 </li>
               ))}
             </ol>
@@ -315,6 +317,7 @@ function OpenForm() {
 
 function SupplierLine({ view }: { view: LineView }) {
   const { params, run, busy } = useApp();
+  const { t, tm } = useT();
   const d = view.datum;
   const paused = params?.paused ?? false;
   const block = releaseBlockReason(d, paused);
@@ -324,61 +327,58 @@ function SupplierLine({ view }: { view: LineView }) {
       <p className="next">
         {canCancel(d) ? (
           <>
-            <strong>Waiting for the merchant</strong> to accept and lock the collateral. You can cancel the line until
-            they do.
+            <strong>{t("s.next.waitMerchant")}</strong> {t("s.next.waitMerchantText")}
           </>
         ) : status.inDefault ? (
           <>
-            <strong>Your move:</strong> the merchant missed a checkpoint. You can claim the collateral, up to what is
-            owed.
+            <strong>{t("next.yourMove")}</strong> {t("s.next.claim")}
           </>
         ) : block === null ? (
           <>
-            <strong>Your move:</strong> release the next tranche of {formatAsset(d.trancheAmount, assetUnitOf(d))} to the
-            merchant.
+            <strong>{t("next.yourMove")}</strong>{" "}
+            {t("s.next.release", { amount: formatAsset(d.trancheAmount, assetUnitOf(d)) })}
           </>
         ) : d.released > 0n && d.repaid < d.trancheAmount ? (
           <>
-            <strong>The merchant is repaying.</strong>
-            {status.nextCheckpoint !== null && <> Next checkpoint {formatTime(status.nextCheckpoint)}.</>}
+            <strong>{t("s.next.repaying")}</strong>
+            {status.nextCheckpoint !== null && t("s.next.checkpoint", { at: formatTime(status.nextCheckpoint) })}
           </>
         ) : (
           <>
-            <strong>All released tranches are repaid.</strong> The merchant closes the line and takes back the
-            collateral.
+            <strong>{t("s.next.done")}</strong> {t("s.next.doneText")}
           </>
         )}
       </p>
       <button
         className={block === null ? "" : "secondary"}
         disabled={busy !== null || block !== null}
-        title={block ?? "Release the next tranche to the merchant"}
+        title={block !== null ? tm(block) : t("s.releaseTitle")}
         onClick={() => void run("Release tranche", async (c) => (await c.release(view)).built)}
       >
-        Release next tranche
+        {t("s.release")}
       </button>
       <button
         className={status.inDefault ? "danger" : "secondary"}
         disabled={busy !== null || !status.inDefault}
-        title={status.inDefault ? "Claim collateral up to what is owed" : "The merchant is on schedule"}
+        title={status.inDefault ? t("s.claimTitle") : t("s.claimNo")}
         onClick={() => void run("Claim on default", (c) => c.claim(view))}
       >
-        Claim on default
+        {t("s.claim")}
       </button>
       <button
         className="secondary"
         disabled={busy !== null || !canCancel(d)}
-        title={canCancel(d) ? "Cancel the line before the merchant accepts" : "Collateral is locked"}
+        title={canCancel(d) ? t("s.cancelTitle") : t("s.cancelNo")}
         onClick={() => void run("Cancel line", (c) => c.cancel(view))}
       >
-        Cancel unaccepted line
+        {t("s.cancel")}
       </button>
       {(block !== null || !status.inDefault || !canCancel(d) || busy !== null) && (
-        <ul className="reasons" aria-label="Why some actions are disabled">
-          {busy !== null && <li>A transaction is in progress.</li>}
-          {block !== null && <li>Release: {block}</li>}
-          {!status.inDefault && <li>Claim: the merchant is on schedule.</li>}
-          {!canCancel(d) && <li>Cancel: the merchant already locked the collateral.</li>}
+        <ul className="reasons" aria-label={t("s.reasons.aria")}>
+          {busy !== null && <li>{t("s.r.busy")}</li>}
+          {block !== null && <li>{t("s.r.release", { reason: tm(block) })}</li>}
+          {!status.inDefault && <li>{t("s.r.claim")}</li>}
+          {!canCancel(d) && <li>{t("s.r.cancel")}</li>}
         </ul>
       )}
     </LineCard>
@@ -387,14 +387,12 @@ function SupplierLine({ view }: { view: LineView }) {
 
 export function SupplierView() {
   const { wallet, lines, loading, refresh } = useApp();
+  const { t } = useT();
   if (!wallet) {
     return (
       <section className="panel empty">
-        <h3>Connect the supplier account</h3>
-        <p className="muted">
-          Connect the wallet that will lend. From here you open lines to a merchant's address, release tranches and
-          receive the repayments.
-        </p>
+        <h3>{t("s.connect.title")}</h3>
+        <p className="muted">{t("s.connect.text")}</p>
       </section>
     );
   }
@@ -403,32 +401,33 @@ export function SupplierView() {
   return (
     <>
       <p className="whoami">
-        Connected as <strong>{wallet.name}</strong> <AddressLink address={wallet.address} head={12} tail={6} />, acting
-        as <strong>supplier</strong>.
+        {t("who.connectedAs")} <strong>{wallet.name}</strong>{" "}
+        <AddressLink address={wallet.address} head={12} tail={6} />, {t("who.acting")}{" "}
+        <strong>{t("who.role.supplier")}</strong>.
       </p>
       {asMerchant > 0 && (
         <div className="banner" role="note">
-          This account is the merchant of {asMerchant} line{asMerchant === 1 ? "" : "s"}. Open the Merchant tab to act on{" "}
-          {asMerchant === 1 ? "it" : "them"}.
+          {t("s.otherRole", {
+            n: asMerchant,
+            s: asMerchant === 1 ? "" : "s",
+            it: t(asMerchant === 1 ? "it.one" : "it.many"),
+          })}
         </div>
       )}
       <SettingsBanner />
       <OpenForm />
       <section>
         <div className="row section-head">
-          <h3>My lines as supplier ({mine.length})</h3>
+          <h3>{t("s.lines", { n: mine.length })}</h3>
           <button className="secondary" onClick={() => void refresh()} disabled={loading}>
-            {loading ? "Loading..." : "Refresh"}
+            {loading ? t("loading") : t("refresh")}
           </button>
         </div>
-        {loading && mine.length === 0 && <p className="muted">Reading your lines from the blockchain...</p>}
+        {loading && mine.length === 0 && <p className="muted">{t("s.reading")}</p>}
         {mine.length === 0 && !loading && (
           <div className="empty">
-            <p>No open lines from this wallet.</p>
-            <p className="muted">
-              Use the form above to open one. The merchant then accepts it from their own wallet. Closed lines leave this
-              list.
-            </p>
+            <p>{t("s.empty.title")}</p>
+            <p className="muted">{t("s.empty.text")}</p>
           </div>
         )}
         {mine.map((l) => (
