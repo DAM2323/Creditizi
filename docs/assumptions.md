@@ -21,7 +21,7 @@ What the protocol does **not** earn from:
 |---|---|---|
 | Fee range accepted when deploying Settings | 0 to 1000 bps (0% to 10%) | [C] (off-chain check in the Settings builder) |
 | Fee of the preprod deployment | 50 bps (0.5%) | [C] (Settings datum on preprod) |
-| Minimum collateral ratio | 40% of one tranche | [C] (validator) |
+| Minimum collateral ratio | 50% of one tranche for a new merchant, 45% with 1 or 2 completion receipts, 40% with 3 or more (hard floor) | [C] (validator) |
 | Supplier maximum loss per line | `tranche - collateral` | [C] (one tranche outstanding at a time) |
 | Tranches per line | 1 to 24 | [C] (validator) |
 
@@ -73,7 +73,7 @@ sale fee revenue = 500 * 0.30 * 5,000 * 12 * 0.001 = 9,000 USD per year
 
 ## 4. Supplier economics
 
-For a supplier, the worst case on one line is fixed at Open: with a 1,000 USD tranche and the 40% minimum collateral, the maximum loss is 600 USD. With 50% collateral it is 500 USD. **[C]**
+For a supplier, the worst case on one line is fixed at Open: with a 1,000 USD tranche and the 50% minimum for a new merchant, the maximum loss is 500 USD. At the 40% floor (a merchant with 3 or more receipts) it is 600 USD. **[C]**
 
 The supplier's income is its own margin on the merchandise, which Creditizi does not see or charge. **[A]** Suppliers use Creditizi when the reduced risk of selling on credit outweighs the protocol fee.
 
@@ -83,4 +83,4 @@ The supplier's income is its own margin on the merchandise, which Creditizi does
 - **[A]** Production lines would use a stablecoin native token. The validator supports any native token or ada **[C]**; the demo and the frontend use tADA only.
 - **[A]** The Settings administrator is trusted and changes the fee rarely. A change applies only to new lines **[C]**.
 - **[A]** Network fees stay small relative to tranche sizes. Each transition is one transaction paid by whoever submits it.
-- **[A]** The demo relies on the Koios public tier, which is rate limited. A production deployment would use a paid provider.
+- **[A]** The demo relies on the free Koios plan with a token (the keyless public plan is blocked in browsers), which is rate limited. A production deployment would use a paid provider.

@@ -175,7 +175,7 @@ Whoever controls the Settings instance is a **trusted administrator**. That part
 
 - MeshJS builders for every transition, reading `blueprint/plutus.json`.
 - Settings deployed with `@contracts-library/meshjs` (template command `settings-init`, extended for `Params`). Creditizi reads fee, treasury and pause only; there is no propose/apply flow in the frontend.
-- Frontend views: supplier (open line, release tranche, claim), merchant (accept, repay, close), customer (Layer 2). CIP-30 wallet connection. Preprod provider key (Blockfrost or Koios) from the environment.
+- Frontend views: supplier (open line, release tranche, claim), merchant (accept, repay, close), customer (Layer 2). CIP-30 wallet connection. Preprod provider key (a Koios token, or an existing Blockfrost key) from the environment or pasted by the user and kept in their browser.
 - Devnet e2e (Yaci): full happy path, default and claim, merchant-only early Close, and attack transactions that must fail.
 
 ## 7. Revenue model (summary)
