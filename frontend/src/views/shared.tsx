@@ -39,12 +39,24 @@ export function SettingsBanner() {
   const { params, paramsError, config, providerIssue } = useApp();
   if (config?.settings == null) return null;
   // The provider banner explains it; "not found" would be misleading here.
-  if (providerIssue) return <div className="banner warn">Settings unavailable: the chain provider is not reachable.</div>;
-  if (paramsError) return <div className="banner warn">Settings unavailable: {paramsError}</div>;
-  if (!params) return <div className="banner">Reading Settings...</div>;
+  if (providerIssue) {
+    return <div className="banner warn">Protocol settings are not available until the app can read the blockchain.</div>;
+  }
+  if (paramsError) {
+    return (
+      <div className="banner warn">
+        <strong>Protocol settings could not be read.</strong> Try Refresh in a moment.
+        <details>
+          <summary>Technical detail</summary>
+          {paramsError}
+        </details>
+      </div>
+    );
+  }
+  if (!params) return <div className="banner">Reading the protocol settings...</div>;
   return (
     <div className={`banner ${params.paused ? "warn" : ""}`}>
-      <strong>Protocol Settings (read only)</strong>
+      <strong>Protocol settings</strong>
       <span>Fee: {formatBps(params.feeBps)} of every repayment</span>
       <span>
         Treasury: <AddressLink address={params.treasury} />
@@ -134,6 +146,16 @@ export function LineTerms({ view }: { view: LineView }) {
   );
 }
 
+/** Short labels for the phase bar: each step names the action that reaches it. */
+const PHASE_STEPS = ["Opened", "Accept", "Release", "Repay", "Close"] as const;
+
+const STATE_PILL: Record<ReturnType<typeof lineState>, string> = {
+  "awaiting-acceptance": "pending",
+  ready: "pending",
+  active: "info",
+  settled: "ok",
+};
+
 export function LineCard({
   view,
   children,
@@ -148,41 +170,73 @@ export function LineCard({
   const state = lineState(d);
   const phase = linePhase(d);
   const unit = assetUnitOf(d);
+  const released = d.released > 0n;
+  const pct = released && d.trancheAmount > 0n ? Number((d.repaid * 1000n) / d.trancheAmount) / 10 : 0;
   return (
     <article className="card">
       <header>
         <div>
-          <strong title={d.lineId}>Line {shorten(d.lineId, 8, 6)}</strong>
-          <span className={`pill ${state === "active" ? "warn" : "ok"}`}>{STATE_LABEL[state]}</span>
+          <div className="amount">
+            {formatAsset(d.trancheAmount, unit)}
+            {d.trancheCount > 1n && <span className="muted"> per tranche, {d.trancheCount.toString()} tranches</span>}
+          </div>
+          <div className="line-id">
+            <strong title={d.lineId}>Line {shorten(d.lineId, 8, 6)}</strong>
+            <span className={`pill ${STATE_PILL[state]}`}>{STATE_LABEL[state]}</span>
+          </div>
         </div>
         <button className="link" onClick={() => setOpen(!open)} aria-expanded={open}>
           {open ? "Hide terms and schedule" : "Show terms and schedule"}
         </button>
       </header>
       <ol className="phases" aria-label={`Phase: ${PHASES[phase]}`}>
-        {PHASES.map((p, i) => (
-          <li key={p} className={i < phase ? "done" : i === phase ? "current" : ""} aria-current={i === phase ? "step" : undefined}>
-            {p === "Released" && d.trancheCount > 1n ? `Released ${d.released}/${d.trancheCount}` : p}
+        {PHASE_STEPS.map((p, i) => (
+          <li
+            key={p}
+            className={i <= phase ? "done" : i === phase + 1 ? "current" : ""}
+            aria-current={i === phase + 1 ? "step" : undefined}
+          >
+            {p === "Release" && d.trancheCount > 1n ? `Release ${d.released}/${d.trancheCount}` : p}
           </li>
         ))}
       </ol>
       <dl className="summary">
         <div>
-          <dt>Tranche</dt>
-          <dd>{formatAsset(d.trancheAmount, unit)}</dd>
-        </div>
-        <div>
           <dt>Collateral</dt>
           <dd>
             {formatBps(d.collateralBps)}
-            {d.collateral > 0n ? ` (${formatAsset(d.collateral, unit)} locked)` : ""}
+            {d.collateral > 0n ? ` (${formatAsset(d.collateral, unit)} locked)` : " (not locked yet)"}
           </dd>
         </div>
         <div>
           <dt>Owed now</dt>
           <dd>{formatAsset(owedNow(d), unit)}</dd>
         </div>
+        <div>
+          <dt>Repaid on this tranche</dt>
+          <dd>{formatAsset(d.repaid, unit)}</dd>
+        </div>
       </dl>
+      <div className="progress">
+        <div
+          className="bar"
+          role="progressbar"
+          aria-label="Repaid on the current tranche"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(pct)}
+        >
+          <div className="fill" style={{ width: `${Math.min(100, pct)}%` }} />
+        </div>
+        <div className="row">
+          <span>
+            {released
+              ? `Repaid ${formatAsset(d.repaid, unit)} of ${formatAsset(d.trancheAmount, unit)}`
+              : "Repayments start once a tranche is released."}
+          </span>
+          {released && <span className="num">{pct}%</span>}
+        </div>
+      </div>
       {open && (
         <>
           <LineTerms view={view} />
