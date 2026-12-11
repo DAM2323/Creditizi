@@ -9,7 +9,7 @@ duplicated here.
 ## Run on preprod
 
 ```bash
-export VITE_BLOCKFROST_PROJECT_ID=...   # or VITE_KOIOS_API_KEY=...
+export VITE_KOIOS_API_KEY=...          # free token from https://koios.rest
 export VITE_SETTINGS_POLICY_ID=...      # deployed Settings reference
 export VITE_SETTINGS_TOKEN_NAME=...     # hex, may be empty
 just frontend                           # from the repo root
@@ -18,7 +18,8 @@ just frontend                           # from the repo root
 Then open the printed local URL (default http://localhost:5173), switch the
 wallet to preprod and connect.
 
-- Provider: a Blockfrost preprod project id or a Koios key. The unprefixed
+- Provider: a free Koios token (https://koios.rest), or a Blockfrost preprod
+  project id if you already have one. The unprefixed
   `BLOCKFROST_PROJECT_ID` / `KOIOS_API_KEY` used by `off-chain` also work.
   Values are read from the process environment (or an untracked `.env.local`)
   when the server starts, never from a tracked file. The dev server inlines

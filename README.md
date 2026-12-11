@@ -5,7 +5,7 @@ Easy credit between suppliers and merchants, on Cardano.
 A supplier opens a merchandise credit line for a merchant. The merchant locks collateral, the supplier releases the credit in tranches, and the merchant repays on a minimum schedule. Every repayment is split in the same transaction between the supplier and the protocol treasury. If the merchant falls behind, the supplier claims collateral up to what is owed and the rest goes back to the merchant. Each line is an independent UTxO identified by its own one-shot token, so lines never contend with each other.
 
 - **Network:** Cardano preprod (test network, tADA only).
-- **Live demo (preprod):** https://dam2323.github.io/Creditizi/
+- **Live demo (preprod):** https://dam2323.github.io/Creditizi/ (needs a **free Koios token**, see *Try it*).
 - **Status:** hackathon build. Smart contracts are not audited by a third party.
 
 ## Team
@@ -63,7 +63,9 @@ Known limits, accepted by design and not enforced on-chain:
 
 ### In the browser (no install)
 
-Open https://dam2323.github.io/Creditizi/ with a CIP-30 wallet (Lace or Eternl) set to **preprod** and funded with tADA from the Cardano testnet faucet. Use one wallet as the supplier and a second wallet as the merchant.
+1. Get a **free Koios token** for preprod at https://koios.rest (sign up, free plan). The keyless Koios public plan blocks web browsers, so the live demo cannot read the chain without a token.
+2. Open https://dam2323.github.io/Creditizi/ and paste the token in the field of the "Chain provider unreachable" banner. It is stored only in your browser (`localStorage`) and sent only to `https://preprod.koios.rest/api/v1` as an `Authorization: Bearer` header. If you already have a Blockfrost preprod project id, the same field accepts it.
+3. Connect a CIP-30 wallet (Lace or Eternl) set to **preprod** and funded with tADA from the Cardano testnet faucet. Use one wallet as the supplier and a second wallet as the merchant.
 
 ### Run the frontend locally
 
@@ -77,7 +79,7 @@ Create `frontend/.env.local` (gitignored) with:
 
 ```
 VITE_CARDANO_NETWORK=preprod
-VITE_KOIOS_PUBLIC=true
+VITE_KOIOS_API_KEY=<your free Koios preprod token>
 VITE_SETTINGS_POLICY_ID=2ea27fd798ad03854487dc23172b8f78417c7aad90e7499a8672ddba
 VITE_SETTINGS_TOKEN_NAME=73657474696e6773
 ```
@@ -86,7 +88,7 @@ VITE_SETTINGS_TOKEN_NAME=73657474696e6773
 just frontend
 ```
 
-Then open http://localhost:5173.
+Then open http://localhost:5173. With `VITE_KOIOS_PUBLIC=true` instead of a token the app also starts, but the browser is blocked and you paste the token in the page as in the live demo.
 
 ### Build and test
 
@@ -117,9 +119,9 @@ Other commands: `line-accept`, `line-release`, `line-repay`, `line-close`, `line
 
 ## Provider warning: Koios public tier
 
-The live demo and the example configuration use the **Koios public tier** (`KOIOS_PUBLIC=true` / `VITE_KOIOS_PUBLIC=true`). It needs no API key but is rate limited and has no availability guarantee, so requests can fail under load. Retry after a few seconds. For anything beyond a demo, use your own Blockfrost or Koios key.
+The live demo and the example configuration use the **Koios public tier** (`KOIOS_PUBLIC=true` / `VITE_KOIOS_PUBLIC=true`). It needs no API key but is rate limited and has no availability guarantee, so requests can fail under load. Retry after a few seconds. For anything beyond a demo, use your own Koios token (or an existing Blockfrost key).
 
-From a web page the public tier is often not usable at all: in our tests its preflight answers carry CORS headers but its actual responses do not, so the browser blocks every call. The command line is not affected. The frontend probes Koios on load; when it cannot reach it, it says so, retries automatically (5, 10, 20, 40, then every 60 seconds) and offers a field to paste your own free Blockfrost preprod project id. That id is stored only in your browser (`localStorage`), never sent anywhere but Blockfrost, and is used only when the build has no provider key of its own.
+From a web page the public tier is not usable: in our tests its preflight answers carry CORS headers but its actual responses do not, so the browser blocks every call. The command line is not affected. A free Koios token (https://koios.rest) is sent as `Authorization: Bearer <token>`, which the Koios preflight allows. The frontend probes Koios on load; when it cannot reach it, it says why, retries automatically (5, 10, 20, 40, then every 60 seconds) and offers a field to paste a Koios token, or a Blockfrost preprod project id for those who already have one (Blockfrost no longer accepts new accounts). The key is stored only in your browser (`localStorage`), sent only to that provider, and used only when the build has no provider key of its own.
 
 Any `VITE_*` value, including a provider key, is bundled into the page and visible to anyone who loads it. Use only preprod keys and never publish a build made with a private key.
 
