@@ -132,6 +132,67 @@ function ProviderBanner() {
   );
 }
 
+type Step = { title: string; status: "done" | "todo" | "warn"; detail: string };
+
+function GetStarted({ tab }: { tab: Tab }) {
+  const { config, providerIssue, hasBrowserKey, wallet, wallets } = useApp();
+  if (!config) return null;
+  const provider = config.provider;
+  const chain: Step = providerIssue
+    ? { title: "Chain access", status: "warn", detail: "Paste a free Koios token in the box below." }
+    : {
+        title: "Chain access",
+        status: "done",
+        detail: hasBrowserKey
+          ? `Using the ${provider?.kind === "blockfrost" ? "Blockfrost id" : "Koios token"} saved in this browser.`
+          : provider?.kind === "blockfrost"
+            ? "Connected through Blockfrost."
+            : provider?.kind === "koios" && provider.token
+              ? "Connected through Koios with a token."
+              : "Connected through Koios.",
+      };
+  const walletStep: Step = wallet
+    ? wallet.networkId !== 0
+      ? { title: "Wallet", status: "warn", detail: `${wallet.name} is on mainnet. Switch it to ${config.network}.` }
+      : { title: "Wallet", status: "done", detail: `${wallet.name} ${shorten(wallet.address, 12, 6)}` }
+    : {
+        title: "Wallet",
+        status: "todo",
+        detail:
+          wallets.length === 0
+            ? "Install Lace or Eternl, set it to preprod and reload."
+            : "Connect your wallet with the button at the top right.",
+      };
+  const role: Step = wallet
+    ? {
+        title: "Role",
+        status: "done",
+        detail:
+          tab === "supplier"
+            ? "Supplier: open lines, release tranches, claim on default."
+            : tab === "merchant"
+              ? "Merchant: accept lines, repay and close."
+              : "Customer: coming soon.",
+      }
+    : { title: "Role", status: "todo", detail: "Then pick Supplier or Merchant below." };
+  const steps = [chain, walletStep, role];
+  return (
+    <ol className="steps" aria-label="Getting started">
+      {steps.map((st, i) => (
+        <li key={st.title} className={`step ${st.status}`}>
+          <span className="step-mark" aria-hidden="true">
+            {st.status === "done" ? "\u2713" : st.status === "warn" ? "!" : i + 1}
+          </span>
+          <span>
+            <strong>{st.title}</strong>
+            <span className="step-detail">{st.detail}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function Body() {
   const { config } = useApp();
   const [tab, setTab] = useState<Tab>("supplier");
@@ -151,6 +212,7 @@ function Body() {
   }
   return (
     <>
+      <GetStarted tab={tab} />
       <nav className="tabs">
         {(["supplier", "merchant", "customer"] as Tab[]).map((t) => (
           <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>

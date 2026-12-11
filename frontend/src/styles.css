@@ -113,5 +113,18 @@ th { color: var(--muted); font-weight: 600; }
   main { padding: 16px 12px 40px; }
   .panel, .card { padding: 16px; }
   .actions > button, .stack > button { width: 100%; }
-  .terms { grid-template-columns: 1fr 1fr; }
+  .terms { grid-template-columns: 1fr; gap: 8px; }
+  .tabs { width: 100%; }
+  .tabs button { flex: 1; padding: 9px 8px; }
 }
+
+/* Getting started: three steps with their state */
+.steps { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0; margin: 0 0 16px; }
+.step { display: flex; gap: 10px; align-items: flex-start; background: var(--surface); border: 1px solid #e7ebf1; border-radius: var(--radius); padding: 12px; box-shadow: var(--shadow); }
+.step strong { display: block; font-size: 14px; }
+.step-detail { display: block; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.step-mark { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: #e6eaf0; color: var(--ink-2); }
+.step.done .step-mark { background: var(--ok-soft); color: var(--ok); }
+.step.warn { border-color: #f6c7c3; }
+.step.warn .step-mark { background: var(--bad-soft); color: var(--bad); }
+@media (max-width: 720px) { .steps { grid-template-columns: 1fr; gap: 6px; } .step { padding: 8px 12px; } }
