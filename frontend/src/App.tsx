@@ -3,13 +3,12 @@ import { useEffect, useState } from "react";
 import { AppProvider, useApp } from "./state";
 import { formatBps, shorten } from "./lib/format";
 import { classifyBrowserKey, KOIOS_SIGNUP_URL } from "./lib/reachability";
-import { CustomerView } from "./views/Customer";
 import { MerchantView } from "./views/Merchant";
 import { SupplierView } from "./views/Supplier";
 
-type Tab = "supplier" | "merchant" | "customer";
+type Tab = "supplier" | "merchant";
 
-const ROLE_LABEL: Record<Tab, string> = { supplier: "Supplier", merchant: "Merchant", customer: "Customer" };
+const ROLE_LABEL: Record<Tab, string> = { supplier: "Supplier", merchant: "Merchant" };
 
 function Logo() {
   return (
@@ -253,9 +252,7 @@ function GetStarted({ tab, across = false }: { tab: Tab; across?: boolean }) {
         detail:
           tab === "supplier"
             ? "Supplier: open lines, release tranches, claim on default."
-            : tab === "merchant"
-              ? "Merchant: accept lines, repay and close."
-              : "Customer: coming soon.",
+            : "Merchant: accept lines, repay and close.",
       }
     : { title: "Role", status: "todo", detail: "Then pick Merchant or Supplier below." };
   const steps = [chain, walletStep, role];
@@ -352,17 +349,15 @@ function Body({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
       <ProviderBanner />
       {wallet ? <GetStarted tab={tab} across /> : <Hero tab={tab} />}
       <nav className="seg" aria-label="Role">
-        {(["merchant", "supplier", "customer"] as Tab[]).map((t) => (
+        {(["merchant", "supplier"] as Tab[]).map((t) => (
           <button key={t} className={tab === t ? "active" : ""} aria-pressed={tab === t} onClick={() => setTab(t)}>
             {ROLE_LABEL[t]}
-            {t === "customer" && <span className="soon"> (soon)</span>}
           </button>
         ))}
       </nav>
       <Notices />
       {tab === "supplier" && <SupplierView />}
       {tab === "merchant" && <MerchantView />}
-      {tab === "customer" && <CustomerView />}
     </>
   );
 }
