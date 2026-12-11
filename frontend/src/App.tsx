@@ -78,6 +78,7 @@ function KeyForm() {
         <input
           value={key}
           onChange={(e) => setKey(e.target.value)}
+          type="password"
           placeholder="eyJ..."
           autoComplete="off"
           spellCheck={false}
