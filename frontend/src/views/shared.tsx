@@ -16,8 +16,10 @@ import {
 import { useApp } from "../state";
 
 export function SettingsBanner() {
-  const { params, paramsError, config } = useApp();
+  const { params, paramsError, config, providerIssue } = useApp();
   if (config?.settings == null) return null;
+  // The provider banner explains it; "not found" would be misleading here.
+  if (providerIssue) return <div className="banner warn">Settings unavailable: the chain provider is not reachable.</div>;
   if (paramsError) return <div className="banner warn">Settings unavailable: {paramsError}</div>;
   if (!params) return <div className="banner">Reading Settings...</div>;
   return (

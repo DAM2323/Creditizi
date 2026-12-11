@@ -1,6 +1,9 @@
 // Runtime configuration. Pure: takes the raw values and returns what the app
 // needs, plus a list of what is missing so the UI can explain it. Nothing here
-// is secret by itself; the provider key only ever comes from the environment.
+// is secret by itself; the provider key comes from the environment or from a
+// Blockfrost project id the user stored in their own browser.
+
+import { BROWSER_BLOCKFROST_KEY } from "./reachability";
 
 export type NetworkName = "preprod" | "preview";
 
@@ -52,6 +55,17 @@ export function mergeRaw(primary: RawConfig, fallback: RawConfig): RawConfig {
     out[k] = a ? a : b ? b : undefined;
   }
   return out;
+}
+
+/**
+ * Add a Blockfrost project id the user stored in this browser. It is used only
+ * when the build has no provider key of its own, so it replaces the Koios
+ * public tier but never a key set at build time.
+ */
+export function withBrowserKey(raw: RawConfig, stored: string | null | undefined): RawConfig {
+  const key = (stored ?? "").trim();
+  if (!key || raw.blockfrostProjectId?.trim() || raw.koiosApiKey?.trim()) return raw;
+  return { ...raw, blockfrostProjectId: key };
 }
 
 /** Read the `creditizi.config.json` shape into a RawConfig. */
@@ -129,5 +143,11 @@ export async function loadConfig(env: Record<string, string | undefined>): Promi
   } catch {
     // No public config file: env only.
   }
-  return parseConfig(mergeRaw(fromEnv, fromJson));
+  let stored: string | null = null;
+  try {
+    stored = globalThis.localStorage?.getItem(BROWSER_BLOCKFROST_KEY) ?? null;
+  } catch {
+    // Storage disabled: no browser key.
+  }
+  return parseConfig(withBrowserKey(mergeRaw(fromEnv, fromJson), stored));
 }

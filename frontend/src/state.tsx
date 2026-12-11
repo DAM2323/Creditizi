@@ -20,6 +20,10 @@ import {
 } from "./lib/chain";
 import { type AppConfig, loadConfig } from "./lib/config";
 import { describeError, explorerTxUrl } from "./lib/format";
+import { BROWSER_BLOCKFROST_KEY, probeKoios, retryDelaySeconds, usesKoiosPublic } from "./lib/reachability";
+
+/** The chain provider cannot be reached from this page; retried with backoff. */
+export type ProviderIssue = { reason: string; retryAt: number; attempt: number };
 
 export type TxNotice = { label: string; txHash: string; url: string };
 
@@ -44,6 +48,12 @@ type Ctx = {
     build: (c: CreditLineContract) => Promise<{ sign(): Promise<unknown>; submit(): Promise<unknown>; txHash: string }>,
   ) => Promise<boolean>;
   clearError: () => void;
+  providerIssue: ProviderIssue | null;
+  retryProvider: () => void;
+  /** Store a Blockfrost project id in this browser only, then reload the config. */
+  saveBrowserKey: (key: string) => void;
+  forgetBrowserKey: () => void;
+  hasBrowserKey: boolean;
 };
 
 const AppCtx = createContext<Ctx | null>(null);
@@ -65,13 +75,55 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [notices, setNotices] = useState<TxNotice[]>([]);
   const [wallets, setWallets] = useState(installedWallets());
+  const [providerIssue, setProviderIssue] = useState<ProviderIssue | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [recovered, setRecovered] = useState(0);
+  const [configTick, setConfigTick] = useState(0);
+  const [hasBrowserKey, setHasBrowserKey] = useState(false);
 
   useEffect(() => {
     void loadConfig(import.meta.env as Record<string, string | undefined>).then(setConfig);
+    try {
+      setHasBrowserKey(Boolean(localStorage.getItem(BROWSER_BLOCKFROST_KEY)));
+    } catch {
+      setHasBrowserKey(false);
+    }
+  }, [configTick]);
+
+  useEffect(() => {
     // Wallet extensions inject late; look again shortly after load.
     const t = setTimeout(() => setWallets(installedWallets()), 800);
     return () => clearTimeout(t);
   }, []);
+
+  // Probe the Koios public tier from this page and retry with backoff while
+  // it is unreachable, so the app says why instead of "Settings not found".
+  useEffect(() => {
+    if (!config || !usesKoiosPublic(config)) {
+      setProviderIssue(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const attemptProbe = async (attempt: number) => {
+      const r = await probeKoios(config.network);
+      if (cancelled) return;
+      if (r.ok) {
+        setProviderIssue(null);
+        // Read Settings and lines again now that the provider answers.
+        if (attempt > 0 || retryNonce > 0) setRecovered((n) => n + 1);
+        return;
+      }
+      const wait = retryDelaySeconds(attempt);
+      setProviderIssue({ reason: r.reason, retryAt: Date.now() + wait * 1000, attempt });
+      timer = setTimeout(() => void attemptProbe(attempt + 1), wait * 1000);
+    };
+    void attemptProbe(0);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [config, retryNonce]);
 
   const provider = useMemo(() => (config ? createProvider(config) : null), [config]);
   const settings = useMemo(() => (config ? settingsRefOf(config) : null), [config]);
@@ -107,7 +159,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, recovered]);
 
   const connect = useCallback(
     async (id: string, name: string) => {
@@ -175,6 +227,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
     refresh,
     run,
     clearError: () => setError(null),
+    providerIssue,
+    retryProvider: () => setRetryNonce((n) => n + 1),
+    saveBrowserKey: (key: string) => {
+      try {
+        localStorage.setItem(BROWSER_BLOCKFROST_KEY, key.trim());
+      } catch {
+        setError("This browser does not allow storing the key.");
+        return;
+      }
+      setConfigTick((n) => n + 1);
+    },
+    forgetBrowserKey: () => {
+      try {
+        localStorage.removeItem(BROWSER_BLOCKFROST_KEY);
+      } catch {
+        // Nothing stored.
+      }
+      setConfigTick((n) => n + 1);
+    },
+    hasBrowserKey,
   };
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }
