@@ -90,6 +90,15 @@ describe("translateMessage", () => {
     );
   });
 
+  it("marks a reason it does not know as technical detail in English", () => {
+    expect(translateMessage("Repay failed: the ledger refused the transaction", "es")).toBe(
+      "Repay · pago falló: detalle técnico (en inglés): the ledger refused the transaction",
+    );
+    expect(translateMessage("Close with receipt failed: the ledger refused it Reason: TxSubmitFail", "es")).toBe(
+      "Close · cerrar con recibo falló: detalle técnico (en inglés): the ledger refused it Motivo: TxSubmitFail",
+    );
+  });
+
   it("passes the node's own reason through unchanged", () => {
     expect(translateMessage("Unknown error Reason: ValueNotConservedUTxO", "es")).toBe(
       "Error desconocido Motivo: ValueNotConservedUTxO",

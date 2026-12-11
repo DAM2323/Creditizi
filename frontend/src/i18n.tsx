@@ -541,8 +541,17 @@ const ACTION_ES: Record<string, string> = {
  * are shown. A message that matches nothing (for example a ledger rule the
  * node reports) is shown as it came.
  */
+/**
+ * A reason that no rule knows (the wallet's, the provider's or a library's
+ * own words) stays as it came, marked as technical detail in English.
+ */
+function detail(reason: string, tr: (s: string) => string): string {
+  const out = tr(reason);
+  return out === reason && /[a-z]{3,} [a-z]{3,}/i.test(reason) ? `detalle técnico (en inglés): ${reason}` : out;
+}
+
 const ES_RULES: [RegExp, (m: RegExpMatchArray, tr: (s: string) => string) => string][] = [
-  [/^(.+?) failed: ([\s\S]*)$/, (m, tr) => `${tr(m[1]!)} falló: ${tr(m[2]!)}`],
+  [/^(.+?) failed: ([\s\S]*)$/, (m, tr) => `${tr(m[1]!)} falló: ${detail(m[2]!, tr)}`],
   [
     /^(.+?) was submitted, but your wallet does not show it yet\. Wait for it before the next action\.$/,
     (m, tr) => `${tr(m[1]!)} se envió, pero tu wallet aún no la muestra. Espera antes de la siguiente acción.`,
@@ -551,10 +560,10 @@ const ES_RULES: [RegExp, (m: RegExpMatchArray, tr: (s: string) => string) => str
     /^(.+?): waiting for the transaction to be confirmed \(about a minute\)$/,
     (m, tr) => `${tr(m[1]!)}: esperando la confirmación de la transacción (cerca de un minuto)`,
   ],
-  [/^Could not read lines: ([\s\S]*)$/, (m, tr) => `No se pudieron leer las líneas: ${tr(m[1]!)}`],
+  [/^Could not read lines: ([\s\S]*)$/, (m, tr) => `No se pudieron leer las líneas: ${detail(m[1]!, tr)}`],
   [/^Wallet is on the wrong network\. Switch (.+) to (.+)\.$/, (m) => `La wallet está en otra red. Cambia ${m[1]} a ${m[2]}.`],
   [/^This browser does not allow storing the key\.$/, () => "Este navegador no permite guardar la clave."],
-  [/^([\s\S]+?) Reason: ([\s\S]*)$/, (m, tr) => `${tr(m[1]!)} Motivo: ${m[2]}`],
+  [/^([\s\S]+?) Reason: ([\s\S]*)$/, (m, tr) => `${detail(m[1]!, tr)} Motivo: ${m[2]}`],
   [/^Enter a positive number$/, () => "Escribe un número positivo"],
   [/^At most (\d+) decimal places$/, (m) => `Como máximo ${m[1]} decimales`],
   [/^No tranche has been released yet$/, () => "Aún no se ha liberado ningún tramo"],
