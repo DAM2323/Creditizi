@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { assetUnitOf, type LineView, type ReceiptView, requiredCollateral } from "creditizi-off-chain";
+import { assetUnitOf, type LineView, type ReceiptView, requiredCollateral, tierMinBps } from "creditizi-off-chain";
 
 import {
   canAccept,
@@ -45,6 +45,29 @@ function MerchantLine({ view }: { view: LineView }) {
 
   return (
     <LineCard view={view} openByDefault={canAccept(d)}>
+      <p className="next">
+        {canAccept(d) ? (
+          <>
+            <strong>Your move:</strong> review the terms and the schedule, then accept by locking{" "}
+            {formatAsset(collateral, unit)} as collateral. You get it back when you close the line.
+          </>
+        ) : d.released > 0n && bounds.max > 0n ? (
+          <>
+            <strong>Your move:</strong> repay at least {formatAsset(bounds.min, unit)} now. Small payments also carry
+            about 1 tADA extra, the minimum ADA the ledger requires on the fee output.
+          </>
+        ) : canClose(d) && d.released > 0n ? (
+          <>
+            <strong>Your move:</strong> everything released is repaid. Close the line to take back your collateral
+            {canCloseWithReceipt(d) ? " and mint your receipt" : ""}.
+          </>
+        ) : (
+          <>
+            <strong>Waiting for the supplier</strong> to release the first tranche. You can still close the line and
+            take your collateral back.
+          </>
+        )}
+      </p>
       {canAccept(d) ? (
         <div className="stack">
           <label className="check">
@@ -57,6 +80,7 @@ function MerchantLine({ view }: { view: LineView }) {
           >
             Accept and lock {formatAsset(collateral, unit)} collateral
           </button>
+          {!reviewed && <span className="muted">Tick the box above to enable Accept.</span>}
         </div>
       ) : (
         <>
@@ -120,6 +144,7 @@ function MerchantLine({ view }: { view: LineView }) {
             {canCloseWithReceipt(d) && withReceipt ? "Close and mint receipt" : "Close line"}
           </button>
           {!canClose(d) && <span className="muted">Close needs every released tranche fully repaid.</span>}
+          {busy !== null && <span className="muted">Buttons are paused while a transaction is in progress.</span>}
         </>
       )}
     </LineCard>
@@ -142,26 +167,66 @@ function MyReceipts({ keyHash }: { keyHash: string }) {
       cancelled = true;
     };
   }, [contract, keyHash, lines]);
+  const floor = tierMinBps(receipts.length);
+  const tiers = [
+    { bps: tierMinBps(0), label: "No receipts" },
+    { bps: tierMinBps(1), label: "1 or 2 receipts" },
+    { bps: tierMinBps(3), label: "3 or more" },
+  ];
   return (
-    <section>
-      <h3>My receipts ({receipts.length})</h3>
-      <p className="muted">
-        Each receipt of a completed line lowers the collateral of your next lines: 45% with 1 or 2, 40% with 3.
-      </p>
-      {error && <p className="bad">Could not read receipts: {error}</p>}
-      {receipts.length === 0 && !error && <p className="muted">No receipts yet.</p>}
-      <ul>
+    <section className="panel">
+      <div className="history">
+        <div>
+          <p className="eyebrow">Your history</p>
+          <h3>My receipts ({receipts.length})</h3>
+          <p className="muted">
+            Each receipt of a completed line lowers the collateral of your next lines: 45% with 1 or 2, 40% with 3.
+            Today a supplier may ask you for as little as {floor / 100}%.
+          </p>
+        </div>
+        <ol className="tiers" aria-label="Collateral by history">
+          {tiers.map((t) => (
+            <li key={t.label} className={t.bps === floor ? "current" : ""} aria-current={t.bps === floor ? "true" : undefined}>
+              <strong>{t.bps / 100}%</strong>
+              <span>
+                {t.label}
+                {t.bps === floor ? " (you)" : ""}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </div>
+      {error && (
+        <div className="notice bad">
+          <p>Your receipts could not be read right now. Press Refresh in a moment.</p>
+          <details>
+            <summary>Technical detail</summary>
+            {error}
+          </details>
+        </div>
+      )}
+      {receipts.length === 0 && !error && (
+        <p className="muted">No receipts yet. Close a fully repaid line with the receipt box ticked to earn one.</p>
+      )}
+      <ul className="receipts">
         {receipts.map((r) => (
-          <li key={r.lineId}>
-            Issued by supplier{" "}
-            <span title={r.supplier}>
-              <code>{shorten(r.supplier)}</code>
-            </span>
-            , line{" "}
-            <span title={r.lineId}>
-              <code>{shorten(r.lineId)}</code>
-            </span>
-            , volume {formatAsset(r.datum.volume)}
+          <li key={r.lineId} className="receipt">
+            <div className="amount">{formatAsset(r.datum.volume)}</div>
+            <span className="muted">volume of a completed line</span>
+            <dl>
+              <div>
+                <dt>Issued by supplier</dt>
+                <dd title={r.supplier}>
+                  <code>{shorten(r.supplier)}</code>
+                </dd>
+              </div>
+              <div>
+                <dt>Line</dt>
+                <dd title={r.lineId}>
+                  <code>{shorten(r.lineId)}</code>
+                </dd>
+              </div>
+            </dl>
           </li>
         ))}
       </ul>
@@ -176,7 +241,8 @@ export function MerchantView() {
       <section className="panel empty">
         <h3>Connect the merchant account</h3>
         <p className="muted">
-          Connect the wallet whose address the supplier used when opening the line. Its lines and receipts appear here.
+          Connect the wallet whose address the supplier used when opening the line. Your lines, your receipts and the
+          collateral you qualify for appear here.
         </p>
       </section>
     );
@@ -197,19 +263,19 @@ export function MerchantView() {
       )}
       <SettingsBanner />
       <section>
-        <div className="row">
+        <div className="row section-head">
           <h3>Lines where I am the merchant ({mine.length})</h3>
           <button className="secondary" onClick={() => void refresh()} disabled={loading}>
             {loading ? "Loading..." : "Refresh"}
           </button>
         </div>
-        {loading && mine.length === 0 && <p className="muted">Reading lines from the chain...</p>}
+        {loading && mine.length === 0 && <p className="muted">Reading your lines from the blockchain...</p>}
         {mine.length === 0 && !loading && (
           <div className="empty">
-            <p>No lines offered to this wallet.</p>
+            <p>No open lines for this wallet.</p>
             <p className="muted">
-              A supplier opens a line to a merchant address. If you expected one, check that the wallet is on the
-              merchant account the supplier used, then press Refresh.
+              Lines appear here when a supplier opens one to your address, and leave when you close them. If you expected
+              one, check that this is the account the supplier used, then press Refresh.
             </p>
           </div>
         )}
