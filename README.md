@@ -177,34 +177,22 @@ Rehearsal of the full lifecycle on the final deployment, every transaction confi
 | Line C: open at 45% collateral, using line A's receipt as reference input | [`3d4f9ab4...be4191b3`](https://preprod.cexplorer.io/tx/3d4f9ab47634504420c3fb269c982181055fe3c70e0dde414b650237be4191b3) |
 | Line C: cancel | [`97f1a14a...e10ddd12`](https://preprod.cexplorer.io/tx/97f1a14a9d8d3867ca634fbc78888efd310b00919c59826ca8dcc35de10ddd12) |
 
-### Tested with a real wallet
+### End-to-end run from the app
 
-After the rehearsal, the full flow was run from the live demo with a Lace wallet as the merchant (`addr_test1qre9sev0…e3ha2u`), every transaction confirmed on preprod.
+The full flow was also run from the live app in a browser, with two throwaway preprod wallets: the team's wallet as the supplier and a second throwaway wallet as the merchant. Every transaction confirmed on preprod.
 
-Line `48ee34a2…c05cd490` (supplier: a second Lace wallet; 100 tADA tranche, 3 tranches, 3 installments). Three repayments of the then default 33.333333 tADA left 1 lovelace owed; it was paid in a fourth repayment and the line was closed plainly. Only 1 of 3 tranches was released, so it could not mint a receipt. These two findings led to the repay amount rules and the receipt explanation above.
-
-| Step | Transaction |
-|---|---|
-| Open | [`7a231bca...bfd9acb2`](https://preprod.cexplorer.io/tx/7a231bca550504133e2b69841aef1e120fe498ab3ae9b35fb301859ebfd9acb2) |
-| Accept | [`b7ab3bad...0923a835`](https://preprod.cexplorer.io/tx/b7ab3bad5564563ad3a0b3d7d9a0b175c093ab3a86e742a29603b99b0923a835) |
-| Release | [`36f7e2e7...28ea6c0f`](https://preprod.cexplorer.io/tx/36f7e2e7f680792e889c7280bbdf86f9dd38d81059a90301a046f50228ea6c0f) |
-| Repay 33.333333 tADA | [`b99362fe...f14973f2`](https://preprod.cexplorer.io/tx/b99362fe0a4d41a49830cef57f5ababc3567dfb605ef88207b6f4bf5f14973f2) |
-| Repay 33.333333 tADA | [`b98ded62...b05a0b07`](https://preprod.cexplorer.io/tx/b98ded620fe0d1ea4567ab7bbc8f92b590fc0b02de71307f78568fc2b05a0b07) |
-| Repay 33.333333 tADA | [`f0faf4a9...484767fa`](https://preprod.cexplorer.io/tx/f0faf4a929d39da908dfb8eac916f9a8ec956b3c4e3b8b434e0811a8484767fa) |
-| Repay 0.000001 tADA | [`64350936...7c19eda6`](https://preprod.cexplorer.io/tx/643509360d683e76b672d688d1259548b936b5135d042ffce0c606b47c19eda6) |
-| Close (no receipt) | [`840a7fe1...dfd1be2c`](https://preprod.cexplorer.io/tx/840a7fe16b921f92372422de62f519a3b984b622c8408d651bcae6a4dfd1be2c) |
-
-Line `d02f9408…b24395ff` (supplier: the team's throwaway wallet through the CLI; 60 tADA tranche, 1 tranche, 2 installments, 30 days, 50% collateral). The merchant accepted, repaid and closed with a receipt from the app.
+Line `ebd68dfc…5174f1ce` (60 tADA tranche, 1 tranche, 2 installments, 30 days, 50% collateral). The merchant accepted, repaid in two installments of 30 tADA and closed with a receipt.
 
 | Step | Transaction |
 |---|---|
-| Open | [`5afe7422...d30a7b8b`](https://preprod.cexplorer.io/tx/5afe74222fec6c76e22d728e6bfcdf339d5f88a1892d285a1766402bd30a7b8b) |
-| Accept | [`09fab659...78fa0e05`](https://preprod.cexplorer.io/tx/09fab659efe9b06e1c3fcf5a479294637564d9ad00c7a3b4b1aca16378fa0e05) |
-| Release | [`e06b662c...36492793`](https://preprod.cexplorer.io/tx/e06b662c9b60e978af1866bc75747f0499e26920ee78dbcf667f5aee36492793) |
-| Repay 30 tADA | [`8cf0ca49...e6b91de3`](https://preprod.cexplorer.io/tx/8cf0ca49813396a47784ccbea8bab3c4106a2742c825846973366ddce6b91de3) |
-| Repay 30 tADA | [`0bf3f860...152e6d57`](https://preprod.cexplorer.io/tx/0bf3f860ff83c22e199562bc88ef757353e04a72b6dbc09c645a3e65152e6d57) |
-| Close with receipt (burns the line token, mints receipt `a97119cb…3d03ce51`, volume 60 tADA) | [`69106e9e...1f8e2d41`](https://preprod.cexplorer.io/tx/69106e9e9fac3117478366966275138ecae356d1ab10a33cd31d0be01f8e2d41) |
-| Next line to the same merchant at 45% collateral, with that receipt as reference input (waiting for acceptance) | [`bc9a94bd...dff7ad9f`](https://preprod.cexplorer.io/tx/bc9a94bd3f3b2eb85fd2a7322a5b2d2901ea8ced85a87c66d67aa68ddff7ad9f) |
+| Open | [`439e5f04...fedf2821`](https://preprod.cexplorer.io/tx/439e5f047642f1ddcad0f6018e6b490c3dedcfd84d56ccf9a726eeb4fedf2821) |
+| Accept | [`c34fafb9...70680196`](https://preprod.cexplorer.io/tx/c34fafb9bf3428ceb438e4606a78a11e9b654d539c40a15c35d1383570680196) |
+| Release | [`7d427999...c3c02ae2`](https://preprod.cexplorer.io/tx/7d4279990a9a1baf467a201230f9fc1aad14ed822bbdb07968e65cdac3c02ae2) |
+| Repay 30 tADA | [`82a925bc...258a08c1`](https://preprod.cexplorer.io/tx/82a925bcbd24530eeaabb1cdc2cae53d2b42f90d57b7ffd9126774e2258a08c1) |
+| Repay 30 tADA | [`51db2c59...1d5e34bd`](https://preprod.cexplorer.io/tx/51db2c59e118ab1cebc866289ade0cdd7d9f22755fff779d2b628fe01d5e34bd) |
+| Close with receipt (burns the line token, mints receipt `93a437ac…0bb7d8f5`) | [`01c2f2af...50e7e3cb`](https://preprod.cexplorer.io/tx/01c2f2af4af9e2d802e1c6654684fe4a805369d5913ba3087c40ecf750e7e3cb) |
+
+The flow was also tested end to end on preprod from the live demo with the Lace browser extension as the merchant, from Open to a close that minted a completion receipt. An earlier Lace run, with three installments of the then default 33.333333 tADA, left 1 lovelace owed and could not mint a receipt because only 1 of 3 tranches was released. These two findings led to the repay amount rules and the receipt explanation above.
 
 ## Limitations
 
