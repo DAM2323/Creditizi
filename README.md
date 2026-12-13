@@ -236,7 +236,7 @@ creditizi/
 ├── frontend/      # Vite + React: supplier and merchant views, CIP-30 wallets
 ├── devnet/        # Yaci DevKit: local devnet for end-to-end tests
 ├── blueprint/     # CIP-57 blueprint (plutus.json is a build artifact)
-├── docs/          # Design, revenue assumptions, pitch
+├── docs/          # Design, revenue assumptions, presentation
 └── spec/          # Specification of the template example
 ```
 
