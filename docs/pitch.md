@@ -57,11 +57,18 @@ Each line is its own UTxO with its own one-shot token: no shared state, no conte
 
 - Live demo on preprod: https://dam2323.github.io/Creditizi/
 - Final deployment on preprod with the full lifecycle confirmed: open, accept, release, repayments, close with and without a completion receipt, and a line opened at 45% collateral thanks to one receipt.
-- Layer 2 history tiers live: 50% collateral for a new merchant, 45% with 1 receipt, 40% with 3 or more. The 40% floor is enforced in the validator.
+- Layer 2 history tiers live: 50% collateral for a new merchant, 45% with 1 or 2 receipts, 40% with 3 or more. The 40% floor is enforced in the validator.
 - Tested end to end on preprod with a real Lace wallet as the merchant, from Open to a close that minted a completion receipt.
 - 288 Aiken unit and property tests for the credit line, plus end-to-end tests on a local devnet, including attack transactions that must fail.
 
-## 9. Preprod deployment
+## 9. Known limits
+
+- No third-party audit: the validators had internal security reviews only.
+- contracts-library is in beta: pre-release and not audited. Its versions are pinned.
+- Colluding pairs can fabricate receipts: a merchant with a friendly supplier can complete real lines to farm receipts, at the cost of the protocol fee on the full volume plus network fees.
+- A receipt proves completion, not punctuality.
+
+## 10. Preprod deployment
 
 - credit_line script address: addr_test1wpzde49muc538aywamdvrqznyu0htn8jm4q7vmg04qjcftgctvzwx
 - Line and receipt policy ID: 44dcd4bbe62913f48eeedac18053271f75ccf2dd41e66d0fa82584ad
@@ -69,14 +76,14 @@ Each line is its own UTxO with its own one-shot token: no shared state, no conte
 - Protocol fee: 50 bps. Treasury: a throwaway preprod wallet controlled by the team.
 - Open source: https://github.com/DAM2323/Creditizi
 
-## 10. Roadmap
+## 11. Roadmap
 
 - Layer 2: sale receipts and customer cashback from the merchant's margin.
 - Layer 2: punctuality in the merchant history (today a receipt proves completion, not on-time payment).
 - Layer 3: automatic repayment as a share of each registered sale.
 - Production: stablecoin lines, mainnet deployment, third-party audit.
 
-## 11. Thank you
+## 12. Thank you
 
 Creditizi: credit that suppliers can afford to give.
 
