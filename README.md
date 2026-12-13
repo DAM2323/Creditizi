@@ -13,6 +13,28 @@ A supplier opens a merchandise credit line for a merchant. The merchant locks co
 - **Try the live demo (about 2 minutes):** get a free Koios preprod token at https://koios.rest, open https://dam2323.github.io/Creditizi/, paste the token in the page and connect Lace set to preprod. Step by step in *Try it* below.
 - **Check the code in one command:** `just build && just test`. It needs Node.js 22, [Aiken](https://aiken-lang.org) v1.1.24 and [just](https://just.systems). The devnet end-to-end tests also need [Yaci DevKit](https://devkit.yaci.xyz) (`npm install -g @bloxbean/yaci-devkit`); without it they are skipped.
 
+## See it without an account
+
+Screenshots of the app (production build) running against the final preprod deployment, with two throwaway wallets.
+
+**Supplier opens a line.** The app reads the merchant's completion receipts (3 here), so the minimum collateral drops to 40%. The summary shows the collateral, the most at risk per line and the payment schedule.
+
+![Supplier opening a credit line](docs/img/supplier-open-line.png)
+
+**Merchant repays.** Half of the tranche is repaid. The form shows how each installment is split in the same transaction: 0.5% to the treasury, the rest to the supplier.
+
+![Merchant repaying an installment](docs/img/merchant-repay.png)
+
+**Merchant history.** Each completed line left a receipt. With 3 or more, suppliers may ask for as little as 40% collateral, the hard floor.
+
+![Merchant receipts and collateral tier](docs/img/merchant-receipts.png)
+
+**On a phone.** The same app in a mobile viewport, shown inside a phone frame.
+
+![The app on a phone](docs/img/mobile.png)
+
+Every transaction of the final deployment can be checked on the explorer without an account: see *Preprod deployment* below.
+
 ## Team
 
 - Juan David Porras Aliano
